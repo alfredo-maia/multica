@@ -54,6 +54,42 @@ export function statusChanges(timeline: readonly TimelineEntry[]): StatusChange[
   return out.sort((a, b) => a.at - b.at);
 }
 
+export interface History {
+  changes: StatusChange[];
+  /** When an agent last finished here, 0 for never. */
+  agentStop: number;
+  /** When a person last commented, 0 for never. */
+  reply: number;
+}
+
+export function historyOf(timeline: readonly TimelineEntry[]): History {
+  const last = (match: (entry: TimelineEntry) => boolean) =>
+    timeline.reduce((at, entry) => (match(entry) ? Math.max(at, Date.parse(entry.created_at) || 0) : at), 0);
+  return {
+    changes: statusChanges(timeline),
+    agentStop: last((e) => e.type === "activity" && (e.action === "task_completed" || e.action === "task_failed")),
+    reply: last((e) => e.type === "comment" && e.actor_type === "member" && (e.comment_type ?? "comment") === "comment"),
+  };
+}
+
+export type Reading = "unread" | "read" | "answered";
+export const READINGS: readonly Reading[] = ["unread", "read", "answered"];
+
+export interface Mark {
+  reading: Reading;
+  at: number;
+}
+
+/**
+ * A mark holds until the issue stops again. A person's comment after the stop
+ * answers it, whatever was marked before that comment.
+ */
+export function readingOf(mark: Mark | undefined, stoppedAt: number, reply: number): Reading {
+  const marked = mark && mark.at >= stoppedAt ? mark : undefined;
+  if (reply > (marked?.at ?? stoppedAt)) return "answered";
+  return marked?.reading ?? "unread";
+}
+
 /** One segment per status, from creation until now. */
 export function segmentsOf(
   issue: Pick<Issue, "created_at" | "status">,
@@ -115,40 +151,49 @@ export interface Row {
   segments: Segment[];
   since: number;
   running: boolean;
+  /** The last stop: entering Conferir/Agir, or an agent finishing there. */
+  stoppedAt: number;
+  reading: Reading;
   /** False until the history arrived: `since` is then only a fallback. */
   exact: boolean;
 }
 
-export type Group = "waiting" | "doing" | "plan" | "none";
-export const GROUPS: readonly Group[] = ["waiting", "doing", "plan", "none"];
+export type Group = "waiting" | "answered" | "doing" | "plan" | "none";
+export const GROUPS: readonly Group[] = ["waiting", "answered", "doing", "plan", "none"];
 
 /** A stopped issue an agent is already on waits for the agent, not for a person. */
 function groupOf(row: Row): Group {
   if (row.running || row.phase === "D") return "doing";
-  if (stopped(row.phase)) return "waiting";
+  if (stopped(row.phase)) return row.reading === "answered" ? "answered" : "waiting";
   return row.phase === "P" ? "plan" : "none";
 }
 
 export function buildRow(
   issue: Issue,
-  changes: readonly StatusChange[] | undefined,
+  history: History | undefined,
   running: ReadonlySet<string>,
   now: number,
+  mark?: Mark,
 ): Row {
-  const segments = changes ? segmentsOf(issue, changes, now) : [];
+  const segments = history ? segmentsOf(issue, history.changes, now) : [];
+  const since = history ? phaseSince(segments) : Date.parse(issue.updated_at);
+  const stoppedAt = Math.max(since, history?.agentStop ?? 0);
   return {
     issue,
     phase: phaseOf(issue.status),
     segments,
-    since: changes ? phaseSince(segments) : Date.parse(issue.updated_at),
+    since,
+    stoppedAt,
+    // Without the history a new stop cannot be told from an old one.
+    reading: history ? readingOf(mark, stoppedAt, history.reply) : (mark?.reading ?? "unread"),
     running: running.has(issue.id),
-    exact: changes !== undefined,
+    exact: history !== undefined,
   };
 }
 
 /** Every group with whoever stopped first on top. */
 export function groupRows(rows: readonly Row[]): Record<Group, Row[]> {
-  const out: Record<Group, Row[]> = { waiting: [], doing: [], plan: [], none: [] };
+  const out: Record<Group, Row[]> = { waiting: [], answered: [], doing: [], plan: [], none: [] };
   for (const row of rows) out[groupOf(row)].push(row);
   for (const group of GROUPS) out[group].sort((a, b) => a.since - b.since || a.issue.number - b.issue.number);
   return out;

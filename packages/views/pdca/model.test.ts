@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { AgentTask, Issue, TimelineEntry } from "@multica/core/types";
-import { buildRow, formatSpan, groupRows, phaseOf, phaseSince, runningIssueIds, segmentsOf, statusChanges, totals } from "./model";
+import { buildRow, formatSpan, groupRows, historyOf, phaseOf, phaseSince, readingOf, runningIssueIds, segmentsOf, statusChanges, totals } from "./model";
 
 const T0 = Date.parse("2026-01-01T00:00:00Z");
 const H = 3_600_000;
@@ -10,6 +10,7 @@ const change = (hours: number, from: string, to: string) => ({ at: T0 + hours * 
 const issue = (id: string, status: string, number = 1) =>
   ({ id, number, status, created_at: iso(0), updated_at: iso(0) }) as Issue;
 const none = new Set<string>();
+const past = (changes: ReturnType<typeof change>[], over = {}) => ({ changes, agentStop: 0, reply: 0, ...over });
 
 describe("pdca model", () => {
   it("reads only status changes, oldest first", () => {
@@ -48,7 +49,7 @@ describe("pdca model", () => {
 
   it("keeps every issue in exactly one group, unknown statuses included", () => {
     const rows = ["backlog", "in_progress", "in_review", "blocked", "toString", "novo_status"].map((status, i) =>
-      buildRow(issue(status, status, i), [], none, T0 + H),
+      buildRow(issue(status, status, i), past([]), none, T0 + H),
     );
     const groups = groupRows(rows);
     expect(Object.values(groups).flat()).toHaveLength(rows.length);
@@ -58,7 +59,7 @@ describe("pdca model", () => {
 
   it("queues whoever stopped first, without the ones an agent is on", () => {
     const at = (id: string, hours: number, running = none) =>
-      buildRow(issue(id, "blocked"), [change(hours, "in_progress", "blocked")], running, T0 + 9 * H);
+      buildRow(issue(id, "blocked"), past([change(hours, "in_progress", "blocked")]), running, T0 + 9 * H);
     const groups = groupRows([at("late", 5), at("early", 2), at("busy", 1, new Set(["busy"]))]);
     expect(groups.waiting.map((row) => row.issue.id)).toEqual(["early", "late"]);
     expect(groups.doing.map((row) => row.issue.id)).toEqual(["busy"]);
@@ -67,6 +68,38 @@ describe("pdca model", () => {
   it("treats only running tasks as work in progress", () => {
     const task = (issue_id: string, status: string) => ({ issue_id, status }) as AgentTask;
     expect([...runningIssueIds([task("a", "running"), task("b", "queued"), task("", "running")])]).toEqual(["a"]);
+  });
+
+  it("finds the last agent stop and the last comment by a person", () => {
+    const entry = (hours: number, over: Partial<TimelineEntry>) => ({ id: String(hours), created_at: iso(hours), ...over }) as TimelineEntry;
+    expect(
+      historyOf([
+        entry(1, { type: "activity", action: "task_completed" }),
+        entry(2, { type: "activity", action: "task_failed" }),
+        entry(3, { type: "comment", actor_type: "member", comment_type: "comment" }),
+        entry(4, { type: "comment", actor_type: "agent", comment_type: "comment" }),
+        entry(5, { type: "comment", actor_type: "member", comment_type: "system" }),
+      ]),
+    ).toEqual({ changes: [], agentStop: T0 + 2 * H, reply: T0 + 3 * H });
+  });
+
+  it("keeps a mark until the next stop or a later comment", () => {
+    expect(readingOf(undefined, 10, 0)).toBe("unread");
+    expect(readingOf(undefined, 10, 5)).toBe("unread");
+    expect(readingOf(undefined, 10, 12)).toBe("answered");
+    expect(readingOf({ reading: "read", at: 11 }, 10, 0)).toBe("read");
+    expect(readingOf({ reading: "read", at: 11 }, 10, 12)).toBe("answered");
+    expect(readingOf({ reading: "unread", at: 13 }, 10, 12)).toBe("unread");
+    expect(readingOf({ reading: "answered", at: 11 }, 20, 12)).toBe("unread");
+  });
+
+  it("takes an answered issue out of the queue until an agent stops on it again", () => {
+    const changes = [change(1, "in_progress", "blocked")];
+    const mark = { reading: "answered" as const, at: T0 + 3 * H };
+    const group = (agentStop: number) =>
+      groupRows([buildRow(issue("a", "blocked"), past(changes, { agentStop }), none, T0 + 9 * H, mark)]);
+    expect(group(T0 + 2 * H).answered).toHaveLength(1);
+    expect(group(T0 + 4 * H).waiting).toHaveLength(1);
   });
 
   it("formats spans", () => {

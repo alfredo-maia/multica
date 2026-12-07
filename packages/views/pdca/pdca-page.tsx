@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
+import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { issueRouteRef, useWorkspacePaths } from "@multica/core/paths";
 import { Button } from "@multica/ui/components/ui/button";
@@ -14,14 +15,28 @@ import { useStatusLabel } from "../issues/utils/status-label";
 import { PAGE_GUTTER, PageHeader } from "../layout/page-header";
 import { AppLink } from "../navigation";
 import { pdcaCopy } from "./copy";
-import { GROUPS, PHASES, buildRow, formatSpan, groupRows, runningIssueIds, totals, type Phase, type Row } from "./model";
-import { openIssuesOptions, statusHistoryOptions } from "./queries";
+import { useMarks } from "./marks";
+import {
+  GROUPS,
+  PHASES,
+  READINGS,
+  buildRow,
+  formatSpan,
+  groupRows,
+  runningIssueIds,
+  totals,
+  type Phase,
+  type Reading,
+  type Row,
+} from "./model";
+import { historyOptions, openIssuesOptions } from "./queries";
 
 const DAY_MS = 86_400_000;
 const RANGES = [1, 7, 30] as const;
 const LEGEND = ["P", "D", "C", "A"] as const;
 const TICKS = 6;
-const COLUMNS = "grid grid-cols-[minmax(0,1fr)_5rem] items-center gap-3 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)_5rem_5rem]";
+const COLUMNS = "grid grid-cols-[minmax(0,1fr)_5rem] items-center gap-3 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)_4rem_4rem]";
+const READING_WIDTH = "lg:w-56 lg:shrink-0";
 
 const BADGE: Record<Phase, string> = {
   P: "bg-muted text-muted-foreground",
@@ -57,10 +72,13 @@ export function PdcaPage() {
 
   const issues = useQuery(openIssuesOptions(wsId));
   const { data: tasks } = useQuery(agentTaskSnapshotOptions(wsId));
-  const histories = useQueries({ queries: (issues.data ?? []).map((issue) => statusHistoryOptions(wsId, issue)) });
-
   const running = useMemo(() => runningIssueIds(tasks ?? []), [tasks]);
-  const rows = (issues.data ?? []).map((issue, i) => buildRow(issue, histories[i]?.data, running, now));
+  const histories = useQueries({
+    queries: (issues.data ?? []).map((issue) => historyOptions(wsId, issue, running.has(issue.id))),
+  });
+  const { marks, mark } = useMarks(wsId, useAuthStore((s) => s.user?.id) ?? "");
+
+  const rows = (issues.data ?? []).map((issue, i) => buildRow(issue, histories[i]?.data, running, now, marks[issue.id]));
   const groups = groupRows(phase ? rows.filter((row) => row.phase === phase) : rows);
   const historyFailed = histories.some((history) => history.isError);
   const from = now - days * DAY_MS;
@@ -146,11 +164,14 @@ export function PdcaPage() {
         {issues.isPending && <p className="py-8 text-body text-muted-foreground">{copy.loading}</p>}
         {issues.data?.length === 0 && <p className="py-8 text-body text-muted-foreground">{copy.empty}</p>}
         {rows.length > 0 && (
-          <div className={cn(COLUMNS, "sticky top-0 z-10 h-8 border-b bg-background px-2 text-caption text-muted-foreground")}>
+          <div className="sticky top-0 z-10 flex h-8 items-center border-b bg-background text-caption text-muted-foreground">
+            <div className={cn(COLUMNS, "min-w-0 flex-1 px-2")}>
             <span>{copy.issue}</span>
             <Axis from={from} now={now} days={days} locale={locale} label={copy.history} nowLabel={copy.now} />
             <span className="hidden text-right lg:block">{copy.doing}</span>
             <span className="text-right">{copy.waiting}</span>
+            </div>
+            <span className={cn("hidden pl-3 lg:block", READING_WIDTH)}>{copy.readingTitle}</span>
           </div>
         )}
         {GROUPS.map((group) =>
@@ -161,7 +182,8 @@ export function PdcaPage() {
               </h2>
               <ol>
                 {groups[group].map((row, i) => (
-                  <IssueRow key={row.issue.id} row={row} place={group === "waiting" ? i + 1 : null} from={from} now={now} />
+                  <IssueRow key={row.issue.id} row={row} place={group === "waiting" ? i + 1 : null} from={from} now={now}
+                    onMark={group === "waiting" || group === "answered" ? (reading) => mark(row.issue.id, reading, row.stoppedAt) : undefined} />
                 ))}
               </ol>
             </section>
@@ -202,7 +224,14 @@ function Axis({ from, now, days, locale, label, nowLabel }: {
   );
 }
 
-function IssueRow({ row, place, from, now }: { row: Row; place: number | null; from: number; now: number }) {
+function IssueRow({ row, place, from, now, onMark }: {
+  row: Row;
+  place: number | null;
+  from: number;
+  now: number;
+  /** Only for stopped issues: the others have nothing to answer. */
+  onMark?: (reading: Reading) => void;
+}) {
   const locale = useLocale();
   const copy = pdcaCopy(locale);
   const paths = useWorkspacePaths();
@@ -212,10 +241,12 @@ function IssueRow({ row, place, from, now }: { row: Row; place: number | null; f
   const time = new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short" });
   const activity = row.running ? copy.running : phase === "D" ? copy.idle : null;
   return (
-    <li>
+    <li className="flex flex-col lg:flex-row lg:items-center">
       <AppLink
         href={paths.issueDetail(issueRouteRef(issue))}
-        className={cn(COLUMNS, "min-h-12 rounded-md px-2 py-1.5 outline-none hover:bg-accent focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring")}
+        // Opening an issue from the queue is reading it.
+        onClick={() => row.reading === "unread" && onMark?.("read")}
+        className={cn(COLUMNS, "min-h-12 min-w-0 flex-1 rounded-md px-2 py-1.5 outline-none hover:bg-accent focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring")}
       >
         <span className="flex min-w-0 items-center gap-2">
           <span className="w-5 shrink-0 text-right text-caption font-semibold tabular-nums">{place}</span>
@@ -226,7 +257,7 @@ function IssueRow({ row, place, from, now }: { row: Row; place: number | null; f
             <span className="size-5 shrink-0" />
           )}
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-body">{issue.title}</span>
+            <span className={cn("block truncate text-body", onMark && row.reading === "unread" && "font-semibold")}>{issue.title}</span>
             <span className="block truncate text-caption text-muted-foreground">
               {[issue.identifier, label(issue.status), row.exact ? formatSpan(now - row.since) : "…", activity]
                 .filter(Boolean)
@@ -260,6 +291,21 @@ function IssueRow({ row, place, from, now }: { row: Row; place: number | null; f
         <span className="hidden text-right text-caption tabular-nums lg:block">{sum.doing ? formatSpan(sum.doing) : "–"}</span>
         <span className="text-right text-caption tabular-nums">{sum.waiting ? formatSpan(sum.waiting) : "–"}</span>
       </AppLink>
+      <div role="group" aria-label={`${issue.identifier}: ${copy.readingTitle}`} className={cn("flex gap-0.5 pl-3", READING_WIDTH)}>
+        {onMark &&
+          READINGS.map((reading) => (
+            <Button
+              key={reading}
+              size="xs"
+              variant={reading === row.reading ? "secondary" : "ghost"}
+              aria-pressed={reading === row.reading}
+              className={cn(reading !== row.reading && "text-muted-foreground")}
+              onClick={() => onMark(reading)}
+            >
+              {copy.reading[reading]}
+            </Button>
+          ))}
+      </div>
     </li>
   );
 }

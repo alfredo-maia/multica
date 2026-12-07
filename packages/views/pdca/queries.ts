@@ -1,7 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
 import type { Issue } from "@multica/core/types";
-import { statusChanges } from "./model";
+import { historyOf, type History } from "./model";
 
 const PAGE = 100;
 const PARALLEL = 4;
@@ -48,11 +48,14 @@ async function limited<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
-/** Read again only when the issue's status changed or somebody edited it. */
-export function statusHistoryOptions(wsId: string, issue: Issue) {
+/** Read again only when something happened on the issue or an agent started or stopped. */
+export function historyOptions(wsId: string, issue: Issue, running: boolean) {
   return queryOptions({
-    queryKey: ["pdca", wsId, "history", issue.id, issue.status, issue.updated_at] as const,
-    queryFn: () => limited(async () => statusChanges(await api.listTimeline(issue.id))),
+    queryKey: ["pdca", wsId, "history", issue.id, issue.status, issue.updated_at, issue.last_activity_at, running] as const,
+    queryFn: () => limited(async () => historyOf(await api.listTimeline(issue.id))),
     staleTime: Infinity,
+    // Keep this issue's old history on screen while the new one loads.
+    placeholderData: (previous: History | undefined, query: { queryKey: readonly unknown[] } | undefined) =>
+      query?.queryKey[3] === issue.id ? previous : undefined,
   });
 }

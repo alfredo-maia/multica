@@ -1,4 +1,4 @@
-import type { Group, Phase } from "./model";
+import type { Group, Phase, Reading } from "./model";
 
 // Kept out of `locales/`: those files change with almost every release.
 
@@ -9,6 +9,8 @@ interface PdcaCopy {
   legendTitle: string;
   legend: Record<Exclude<Phase, "none">, string>;
   range: Record<string, string>;
+  reading: Record<Reading, string>;
+  readingTitle: string;
   running: string;
   idle: string;
   doing: string;
@@ -28,6 +30,7 @@ const pt: PdcaCopy = {
   phase: { P: "Planejar", D: "Fazendo", C: "Conferir", A: "Agir", none: "Sem fase" },
   group: {
     waiting: "Esperando você · quem parou primeiro",
+    answered: "Respondidas · aguardando andamento",
     doing: "Trabalhando",
     plan: "Para planejar",
     none: "Sem fase",
@@ -40,6 +43,8 @@ const pt: PdcaCopy = {
     A: "Agir: bloqueada, precisa de uma ação",
   },
   range: { "1": "24h", "7": "7 dias", "30": "30 dias" },
+  reading: { unread: "Não lido", read: "Lido", answered: "Respondido" },
+  readingTitle: "Leitura",
   running: "IA trabalhando",
   idle: "sem IA rodando",
   doing: "Fazendo",
@@ -59,6 +64,7 @@ const en: PdcaCopy = {
   phase: { P: "Plan", D: "Do", C: "Check", A: "Act", none: "No phase" },
   group: {
     waiting: "Waiting for you · first stopped first",
+    answered: "Answered · waiting to move on",
     doing: "Working",
     plan: "To plan",
     none: "No phase",
@@ -71,6 +77,8 @@ const en: PdcaCopy = {
     A: "Act: blocked, needs an action",
   },
   range: { "1": "24h", "7": "7 days", "30": "30 days" },
+  reading: { unread: "Unread", read: "Read", answered: "Answered" },
+  readingTitle: "Reading",
   running: "agent working",
   idle: "no agent running",
   doing: "Doing",
