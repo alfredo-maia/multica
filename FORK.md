@@ -114,6 +114,8 @@ git add -A && git commit -m "chore(fork): update to $NOVA"
 git push fork snk/$NOVA
 ```
 
+Se o GitHub recusar com `without workflow scope`, rode `gh auth refresh -h github.com -s workflow` e envie de novo.
+
 **Nunca envie tags `v*` (`git push --tags`) para o fork:** elas disparam a publicação oficial do Multica no GitHub.
 
 ## App "Multica PDCA" (Linux)
