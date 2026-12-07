@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@multica/core/api";
 import { issueUnreadKeys } from "@multica/core/issues/unread";
+import { ScrollRestorationProvider } from "../platform/scroll-restoration";
 import { PdcaPage } from "./pdca-page";
 
 vi.mock("@multica/core/api", () => ({
@@ -37,7 +38,11 @@ vi.mock("../common/actor-avatar", () => ({ ActorAvatar: () => null }));
 vi.mock("../i18n", () => ({ useLocale: () => "pt-BR", useT: () => ({ t: () => "" }) }));
 vi.mock("../issues/utils/status-label", () => ({ useStatusLabel: () => (status: string) => status }));
 vi.mock("../layout/page-header", () => ({ PAGE_GUTTER: "", PageHeader: ({ children }: { children: ReactNode }) => <header>{children}</header> }));
-vi.mock("../navigation", () => ({ AppLink: ({ href, children }: { href: string; children: ReactNode }) => <a href={href}>{children}</a> }));
+const nav = vi.hoisted(() => ({ openInNewTab: undefined as (() => void) | undefined }));
+vi.mock("../navigation", () => ({
+  useNavigation: () => nav,
+  AppLink: ({ href, target, children }: { href: string; target?: string; children: ReactNode }) => <a href={href} target={target}>{children}</a>,
+}));
 
 const H = 3_600_000;
 const ago = (hours: number) => new Date(Date.now() - hours * H).toISOString();
@@ -126,6 +131,34 @@ describe("PdcaPage", () => {
     localStorage.setItem("multica_pdca_project:me:ws", "deleted");
     open();
     await waitFor(() => expect(screen.getAllByRole("link")).toHaveLength(5));
+  });
+
+  it("opens issues in another tab of the app, in place on the web", async () => {
+    const web = open();
+    expect((await screen.findByText("Title late")).closest("a")).not.toHaveAttribute("target");
+    web.unmount();
+    nav.openInNewTab = () => {};
+    open();
+    expect((await screen.findByText("Title late")).closest("a")).toHaveAttribute("target", "_blank");
+    nav.openInNewTab = undefined;
+  });
+
+  it("comes back to its tab with the same phase and period", async () => {
+    const saved = new Map<string, string | undefined>();
+    const adapter = { get: () => undefined, getViewState: (key: string) => saved.get(key), setViewState: (key: string, value?: string) => void saved.set(key, value) };
+    const openTab = () => {
+      client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      return render(<QueryClientProvider client={client}><ScrollRestorationProvider adapter={adapter}><PdcaPage /></ScrollRestorationProvider></QueryClientProvider>);
+    };
+    const first = openTab();
+    await screen.findByText("Title late");
+    fireEvent.click(screen.getByTestId("pdca-count-C").closest("button")!);
+    fireEvent.click(screen.getByRole("button", { name: "30 dias" }));
+    first.unmount();
+    openTab();
+    await screen.findByText("Title late");
+    expect(screen.getAllByRole("link")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "30 dias" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("takes unread and read from the server, and follows its changes", async () => {

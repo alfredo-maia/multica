@@ -14,7 +14,8 @@ import { ActorAvatar } from "../common/actor-avatar";
 import { useLocale } from "../i18n";
 import { useStatusLabel } from "../issues/utils/status-label";
 import { PAGE_GUTTER, PageHeader } from "../layout/page-header";
-import { AppLink } from "../navigation";
+import { AppLink, useNavigation } from "../navigation";
+import { useRestoredScrollRef, useRestoredViewState, useViewStateWriter } from "../platform/scroll-restoration";
 import { pdcaCopy } from "./copy";
 import { useMarks } from "./marks";
 import {
@@ -75,8 +76,21 @@ export function PdcaPage() {
   const copy = pdcaCopy(locale);
   const wsId = useWorkspaceId();
   const now = useNow(30_000);
-  const [days, setDays] = useState<(typeof RANGES)[number]>(7);
-  const [phase, setPhase] = useState<Phase | null>(null);
+  // The app unmounts a tab that is not in front; coming back must look the same.
+  const savedDays = useRestoredViewState("pdca-days");
+  const savedPhase = useRestoredViewState("pdca-phase");
+  const saveView = useViewStateWriter();
+  const scrollRef = useRestoredScrollRef("pdca");
+  const [days, setDays] = useState(() => RANGES.find((value) => String(value) === savedDays) ?? 7);
+  const [phase, setPhase] = useState(() => PHASES.find((value) => value === savedPhase) ?? null);
+  const chooseDays = (value: (typeof RANGES)[number]) => {
+    setDays(value);
+    saveView("pdca-days", String(value));
+  };
+  const choosePhase = (value: Phase | null) => {
+    setPhase(value);
+    saveView("pdca-phase", value ?? undefined);
+  };
 
   const userId = useAuthStore((s) => s.user?.id) ?? "";
   const issues = useQuery(openIssuesOptions(wsId));
@@ -149,7 +163,7 @@ export function PdcaPage() {
               size="sm"
               variant={value === days ? "secondary" : "ghost"}
               aria-pressed={value === days}
-              onClick={() => setDays(value)}
+              onClick={() => chooseDays(value)}
             >
               {copy.range[value]}
             </Button>
@@ -167,7 +181,7 @@ export function PdcaPage() {
               size="sm"
               variant={value === phase ? "secondary" : "outline"}
               aria-pressed={value === phase}
-              onClick={() => setPhase(value === phase ? null : value)}
+              onClick={() => choosePhase(value === phase ? null : value)}
             >
               <PhaseBadge phase={value} />
               {copy.phase[value]}
@@ -212,7 +226,7 @@ export function PdcaPage() {
         </div>
       )}
 
-      <div className={cn("min-h-0 flex-1 overflow-y-auto pb-6", PAGE_GUTTER)}>
+      <div ref={scrollRef} data-tab-scroll-root="pdca" className={cn("min-h-0 flex-1 overflow-y-auto pb-6", PAGE_GUTTER)}>
         {issues.isPending && <p className="py-8 text-body text-muted-foreground">{copy.loading}</p>}
         {issues.data?.length === 0 && <p className="py-8 text-body text-muted-foreground">{copy.empty}</p>}
         {allRows.length > 0 && rows.length === 0 && (
@@ -290,6 +304,7 @@ function IssueRow({ row, place, from, now, onMark }: {
   const locale = useLocale();
   const copy = pdcaCopy(locale);
   const paths = useWorkspacePaths();
+  const { openInNewTab } = useNavigation();
   const label = useStatusLabel(useWorkspaceId());
   const { issue, phase } = row;
   const sum = totals(row.segments, from, now);
@@ -299,6 +314,9 @@ function IssueRow({ row, place, from, now, onMark }: {
     <li className="flex flex-col lg:flex-row lg:items-center">
       <AppLink
         href={paths.issueDetail(issueRouteRef(issue))}
+        // App only: the issue opens in the next tab, or in the one it already has.
+        target={openInNewTab && "_blank"}
+        newTabTitle={issue.identifier}
         className={cn(COLUMNS, "min-h-12 min-w-0 flex-1 rounded-md px-2 py-1.5 outline-none hover:bg-accent focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring")}
       >
         <span className="flex min-w-0 items-center gap-2">

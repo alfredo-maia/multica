@@ -46,6 +46,8 @@ export function useMarks(wsId: string, userId: string) {
   // Issues read and marks made in other tabs.
   useEffect(() => {
     const refresh = () => setState({ owner, ...read(wsId, userId) });
+    // The issue just left writes its last moment after this page first reads.
+    refresh();
     window.addEventListener("storage", refresh);
     return () => window.removeEventListener("storage", refresh);
   }, [owner, wsId, userId]);

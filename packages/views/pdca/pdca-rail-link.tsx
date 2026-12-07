@@ -15,11 +15,13 @@ import { pdcaCopy } from "./copy";
 export function PdcaRailLink() {
   const paths = useWorkspacePaths();
   const href = paths.issues().replace(/issues$/, "pdca");
-  const { pathname } = useNavigation();
+  const { pathname, openInNewTab } = useNavigation();
   const { title } = pdcaCopy(useLocale());
   return (
     <AppLink
       href={href}
+      // App only: back to the PDCA tab, without replacing the issue on screen.
+      target={openInNewTab && "_blank"}
       newTabTitle={title}
       draggable={false}
       aria-current={pathname === href ? "page" : undefined}
