@@ -7,7 +7,7 @@ import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { issueRouteRef, useWorkspacePaths } from "@multica/core/paths";
 import { Button } from "@multica/ui/components/ui/button";
-import { ChartGantt } from "@multica/ui/icons";
+import { Bug, ChartGantt, CodeXml, Hourglass, ListTodo, type IconComponent } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { ActorAvatar } from "../common/actor-avatar";
 import { useLocale } from "../i18n";
@@ -34,6 +34,12 @@ import { historyOptions, openIssuesOptions } from "./queries";
 const DAY_MS = 86_400_000;
 const RANGES = [1, 7, 30] as const;
 const LEGEND = ["P", "D", "C", "A"] as const;
+const ICON: Record<(typeof LEGEND)[number], { icon: IconComponent; color: string }> = {
+  P: { icon: ListTodo, color: "text-muted-foreground" },
+  D: { icon: CodeXml, color: "text-warning" },
+  C: { icon: Bug, color: "text-info" },
+  A: { icon: Hourglass, color: "text-destructive" },
+};
 const TICKS = 6;
 const COLUMNS = "grid grid-cols-[minmax(0,1fr)_5rem] items-center gap-3 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)_4rem_4rem]";
 const READING_WIDTH = "lg:w-56 lg:shrink-0";
@@ -76,9 +82,18 @@ export function PdcaPage() {
   const histories = useQueries({
     queries: (issues.data ?? []).map((issue) => historyOptions(wsId, issue, running.has(issue.id))),
   });
-  const { marks, mark } = useMarks(wsId, useAuthStore((s) => s.user?.id) ?? "");
+  const { marks, seen, mark } = useMarks(wsId, useAuthStore((s) => s.user?.id) ?? "");
 
-  const rows = (issues.data ?? []).map((issue, i) => buildRow(issue, histories[i]?.data, running, now, marks[issue.id]));
+  const rows = (issues.data ?? []).map((issue, i) =>
+    buildRow(
+      issue,
+      histories[i]?.data,
+      running,
+      now,
+      marks[issue.id],
+      Math.max(seen[issue.id] ?? 0, seen[issue.identifier] ?? 0),
+    ),
+  );
   const groups = groupRows(phase ? rows.filter((row) => row.phase === phase) : rows);
   const historyFailed = histories.some((history) => history.isError);
   const from = now - days * DAY_MS;
@@ -88,7 +103,20 @@ export function PdcaPage() {
       <PageHeader>
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <ChartGantt className="size-4 shrink-0 text-muted-foreground" />
-          <h1 className="truncate text-body font-medium">{copy.title}</h1>
+          <h1 className="shrink-0 text-body font-medium">{copy.title}</h1>
+          <span className="hidden min-w-0 items-center gap-3 truncate text-caption text-muted-foreground md:flex">
+            {"("}
+            {LEGEND.map((value) => {
+              const { icon: Icon, color } = ICON[value];
+              return (
+                <span key={value} className="flex shrink-0 items-center gap-1">
+                  <Icon aria-hidden className={cn("size-3.5", color)} />
+                  {`${value} = ${copy.phase[value]}`}
+                </span>
+              );
+            })}
+            {")"}
+          </span>
         </div>
         <div className="flex shrink-0 items-center gap-1">
           {RANGES.map((value) => (
@@ -244,7 +272,7 @@ function IssueRow({ row, place, from, now, onMark }: {
     <li className="flex flex-col lg:flex-row lg:items-center">
       <AppLink
         href={paths.issueDetail(issueRouteRef(issue))}
-        // Opening an issue from the queue is reading it.
+        // The rail records what is read, but compact layouts mount it only with the menu.
         onClick={() => row.reading === "unread" && onMark?.("read")}
         className={cn(COLUMNS, "min-h-12 min-w-0 flex-1 rounded-md px-2 py-1.5 outline-none hover:bg-accent focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring")}
       >

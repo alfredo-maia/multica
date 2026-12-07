@@ -81,13 +81,16 @@ export interface Mark {
 }
 
 /**
- * A mark holds until the issue stops again. A person's comment after the stop
- * answers it, whatever was marked before that comment.
+ * Follows by itself: having the issue open after it stopped reads it, and a
+ * person's comment answers it. A mark corrects that until something newer
+ * happens or the issue stops again.
  */
-export function readingOf(mark: Mark | undefined, stoppedAt: number, reply: number): Reading {
+export function readingOf(mark: Mark | undefined, stoppedAt: number, reply: number, seen = 0): Reading {
   const marked = mark && mark.at >= stoppedAt ? mark : undefined;
-  if (reply > (marked?.at ?? stoppedAt)) return "answered";
-  return marked?.reading ?? "unread";
+  const from = marked?.at ?? stoppedAt;
+  if (reply > from) return "answered";
+  const reading = marked?.reading ?? "unread";
+  return reading === "unread" && seen > from ? "read" : reading;
 }
 
 /** One segment per status, from creation until now. */
@@ -174,6 +177,7 @@ export function buildRow(
   running: ReadonlySet<string>,
   now: number,
   mark?: Mark,
+  seen = 0,
 ): Row {
   const segments = history ? segmentsOf(issue, history.changes, now) : [];
   const since = history ? phaseSince(segments) : Date.parse(issue.updated_at);
@@ -185,7 +189,7 @@ export function buildRow(
     since,
     stoppedAt,
     // Without the history a new stop cannot be told from an old one.
-    reading: history ? readingOf(mark, stoppedAt, history.reply) : (mark?.reading ?? "unread"),
+    reading: history ? readingOf(mark, stoppedAt, history.reply, seen) : (mark?.reading ?? "unread"),
     running: running.has(issue.id),
     exact: history !== undefined,
   };

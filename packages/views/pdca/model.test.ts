@@ -93,6 +93,14 @@ describe("pdca model", () => {
     expect(readingOf({ reading: "answered", at: 11 }, 20, 12)).toBe("unread");
   });
 
+  it("reads an issue that was open after it stopped", () => {
+    expect(readingOf(undefined, 10, 0, 9)).toBe("unread");
+    expect(readingOf(undefined, 10, 0, 11)).toBe("read");
+    expect(readingOf({ reading: "unread", at: 12 }, 10, 0, 11)).toBe("unread");
+    expect(readingOf({ reading: "unread", at: 12 }, 10, 0, 13)).toBe("read");
+    expect(readingOf({ reading: "answered", at: 12 }, 10, 0, 13)).toBe("answered");
+  });
+
   it("takes an answered issue out of the queue until an agent stops on it again", () => {
     const changes = [change(1, "in_progress", "blocked")];
     const mark = { reading: "answered" as const, at: T0 + 3 * H };
