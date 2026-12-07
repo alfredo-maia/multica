@@ -1,28 +1,132 @@
-# Fork SNK
+# Fork SNK: Multica com PDCA
 
-Base: tag oficial `v0.14.1`. Servidor e banco são os oficiais; o fork só muda a tela, na web e no app.
+Base atual: tag oficial `v0.14.1`, branch `snk/v0.14.1`. Servidor e banco são os oficiais; o fork só muda a tela, na web e no app.
+
+**Este repositório é público.** Nada de clientes, endereços de servidor, senhas ou dados reais, nem em mensagem de commit.
+
+## O que foi alterado
 
 | Alteração | Motivo | Arquivos oficiais tocados | Quando sai |
 |---|---|---|---|
-| Página PDCA | Fila e tempo real por fase | `packages/views/package.json` (1 linha) | Se o Multica tiver tela equivalente |
-| Ícone PDCA na barra lateral | Acesso à página em tela inteira | `packages/views/layout/app-rail.tsx` (2 linhas) | Junto com a página |
-| Leitura automática em toda página | Marcar Lido também no celular | `apps/web/app/[workspaceSlug]/(dashboard)/layout.tsx` (2 linhas) | Junto com a página |
-| PDCA no app desktop | Rota, leitura automática e título da aba | `apps/desktop/src/renderer/src/routes.tsx`, `packages/core/paths/tab-subject.ts`, `tab-presentation.ts` (poucas linhas cada) | Junto com a página |
+| Página PDCA | Fila e tempo real por fase | `packages/views/package.json` | Se o Multica tiver tela equivalente |
+| Ícone PDCA na barra lateral | Acesso à página em tela inteira | `packages/views/layout/app-rail.tsx` | Junto com a página |
+| Leitura automática em toda página | Marcar Lido também no celular | `apps/web/app/[workspaceSlug]/(dashboard)/layout.tsx` | Junto com a página |
+| PDCA no app desktop | Rota, leitura automática e título da aba | `apps/desktop/src/renderer/src/routes.tsx`, `packages/core/paths/tab-subject.ts`, `packages/core/paths/tab-presentation.ts` | Junto com a página |
 
-Arquivos só nossos: `packages/views/pdca/`, `apps/web/app/[workspaceSlug]/(dashboard)/pdca/`, `apps/desktop/src/main/fork/`, `apps/desktop/electron.vite.fork.config.ts`, `apps/desktop/scripts/electron-builder.fork.mjs`, `fork/`, `FORK.md`.
+São poucas linhas em cada arquivo oficial. O resto é só nosso e não dá conflito:
+
+- `packages/views/pdca/`: tela, regras das fases (`model.ts`), textos (`copy.ts`) e testes
+- `apps/web/app/[workspaceSlug]/(dashboard)/pdca/`: endereço da página na web
+- `apps/desktop/src/main/fork/`, `apps/desktop/electron.vite.fork.config.ts`, `apps/desktop/scripts/electron-builder.fork.mjs`: app Multica PDCA
+- `fork/`: gerador do app e servidor de teste
+
+## Preparar um computador novo
+
+Precisa de Linux x64, git, Docker, Node 22 ou mais novo e o pnpm da versão indicada em `packageManager`, no `package.json`.
+
+```sh
+git clone --filter=blob:none https://github.com/alfredo-maia/multica.git multica-fork
+cd multica-fork
+git remote rename origin fork
+git remote add upstream https://github.com/multica-ai/multica.git
+git remote set-url --push upstream DISABLED
+git switch snk/v0.14.1
+git fetch upstream tag v0.14.1 --no-tags
+pnpm install --frozen-lockfile
+```
+
+## Atualizar para uma versão nova do Multica
+
+Exemplo da `v0.14.1` para a `v0.15.0`. Troque os dois números nas primeiras linhas e use o mesmo terminal até o fim.
+
+### 1. Trazer a versão nova e reaplicar o nosso
+
+```sh
+ANTIGA=v0.14.1
+NOVA=v0.15.0
+git status --short          # tem que sair vazio
+git fetch upstream tag $NOVA --no-tags
+git switch -c snk/$NOVA $NOVA
+git cherry-pick $ANTIGA..snk/$ANTIGA
+```
+
+Se der conflito, será num dos arquivos oficiais da tabela: fique com a versão nova do Multica e recoloque só as nossas linhas. Para vê-las: `git diff $ANTIGA snk/$ANTIGA -- ARQUIVO`. Depois, `git add ARQUIVO` e `git cherry-pick --continue`.
+
+A branch antiga fica intacta. Para desistir no meio: `git cherry-pick --abort`.
+
+### 2. Conferir o que mudou
+
+- **Status:** status novo no quadro aparece em "Sem fase" até entrar em `PHASE_BY_STATUS`, em `packages/views/pdca/model.ts`.
+- **Servidor de teste:** trocar a versão da imagem em `fork/test-env/docker-compose.yml`.
+- **Este arquivo:** trocar a base atual e os números dos exemplos.
+- **Controle dos agentes:** ver se o app oficial mudou nesses arquivos e se `apps/desktop/src/main/fork/` precisa acompanhar:
+
+```sh
+git diff --stat $ANTIGA $NOVA -- apps/desktop/src/main/daemon-manager.ts apps/desktop/src/main/updater.ts apps/desktop/electron-builder.yml apps/desktop/electron.vite.config.ts
+```
+
+### 3. Testar
+
+```sh
+pnpm install --frozen-lockfile
+pnpm typecheck
+pnpm --filter @multica/views exec vitest run pdca layout
+pnpm --filter @multica/core exec vitest run paths
+pnpm --filter @multica/desktop exec vitest run
+```
+
+Só siga com tudo passando.
+
+### 4. Ver na tela, com dados fictícios
+
+```sh
+docker compose -f fork/test-env/docker-compose.yml up -d
+node fork/test-env/seed.mjs
+(cd apps/web && REMOTE_API_URL=http://localhost:18090 pnpm build)
+(cd apps/web && REMOTE_API_URL=http://localhost:18090 pnpm exec next start -H 127.0.0.1 -p 3900)
+```
+
+Abra http://localhost:3900/pdca-teste/pdca e entre com `teste@example.com`, código `888888`. Confira:
+
+- [ ] a fila começa por quem parou primeiro;
+- [ ] abrir uma tarefa não lida por um segundo a deixa como Lido;
+- [ ] o clique abre a tarefa certa;
+- [ ] nenhuma tarefa sumiu.
+
+`Ctrl+C` para a web. Para o servidor: `docker compose -f fork/test-env/docker-compose.yml stop`.
+
+### 5. Gerar e instalar o app
+
+**Atualize antes o servidor de produção, com backup do banco.** App e servidor devem ficar na mesma versão.
+
+```sh
+node fork/build-desktop.mjs
+ls apps/desktop/dist/fork/*.deb
+sudo apt install --reinstall ./apps/desktop/dist/fork/multica-pdca-*-linux-amd64.deb
+```
+
+O gerador para com erro se o código oficial que controla os agentes ou a atualização automática entrar no app. Nesse caso não contorne: o Multica mudou um arquivo de nome, e o `electron.vite.fork.config.ts` precisa acompanhar.
+
+### 6. Salvar
+
+```sh
+git add -A && git commit -m "chore(fork): update to $NOVA"
+git push fork snk/$NOVA
+```
+
+**Nunca envie tags `v*` (`git push --tags`) para o fork:** elas disparam a publicação oficial do Multica no GitHub.
 
 ## App "Multica PDCA" (Linux)
 
-Gerar: `node fork/build-desktop.mjs`. O `.deb` sai em `apps/desktop/dist/fork/`.
+- Instala ao lado do app oficial, com nome, pacote e pasta de dados próprios.
+- Só lê o estado do daemon: não liga, não para, não reinicia e não escreve em `~/.multica`. Mantenha o app oficial, que cuida dos agentes.
+- Não se atualiza sozinho e não abre links `multica://`, por isso o login é por e-mail e código.
+- Usa o servidor de `~/.multica/desktop.json`.
 
-Instala ao lado do app oficial, com nome, pasta de dados e pacote próprios. Só lê o estado do daemon: não liga, não para, não reinicia e não escreve em `~/.multica`. Não se atualiza sozinho e não abre links `multica://`, por isso o login é por e-mail e código.
+## Voltar atrás
 
-## Atualizar para uma versão nova
+Instale o `.deb` da versão anterior com `sudo apt install --allow-downgrades ./ARQUIVO.deb`; guarde sempre o último que funcionou. Isso volta só o app. Voltar o servidor de produção exige o backup do banco feito antes de atualizar.
 
-1. `git fetch upstream tag vNOVA --no-tags`
-2. `git switch -c snk/vNOVA vNOVA`
-3. `git cherry-pick vANTIGA..snk/vANTIGA`
-4. Conferir status novos em `packages/views/pdca/model.ts` e a versão em `fork/test-env/docker-compose.yml`.
-5. `pnpm install --frozen-lockfile`, `pnpm typecheck`, testes de `packages/views` e `apps/desktop`, build da web e do app.
+## Pedir para um agente fazer
 
-A imagem web usa sempre a mesma versão do servidor. O repositório é público: nada de clientes, senhas ou dados reais.
+> Leia o `FORK.md` e atualize o fork para a versão X.Y.Z, até o passo 4. Não envie nada ao GitHub, não mexa no servidor de produção nem nos agentes. Me diga os conflitos, o resultado dos testes e o que mudou no controle dos agentes.
