@@ -19,6 +19,7 @@ import { openIssuesOptions, statusHistoryOptions } from "./queries";
 
 const DAY_MS = 86_400_000;
 const RANGES = [1, 7, 30] as const;
+const LEGEND = ["P", "D", "C", "A"] as const;
 const TICKS = 6;
 const COLUMNS = "grid grid-cols-[minmax(0,1fr)_5rem] items-center gap-3 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)_5rem_5rem]";
 
@@ -108,6 +109,18 @@ export function PdcaPage() {
           );
         })}
       </div>
+
+      <ul
+        aria-label={copy.legendTitle}
+        className={cn("flex shrink-0 flex-wrap gap-x-5 gap-y-1 pb-3 text-caption text-muted-foreground", PAGE_GUTTER)}
+      >
+        {LEGEND.map((value) => (
+          <li key={value} className="flex items-center gap-2">
+            <span aria-hidden className={cn("w-6 shrink-0 rounded-sm", BAR[value])} />
+            {copy.legend[value]}
+          </li>
+        ))}
+      </ul>
 
       {issues.isError && (
         <div role="alert" className={cn("flex items-center gap-3 pb-3 text-body text-destructive", PAGE_GUTTER)}>

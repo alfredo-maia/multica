@@ -6,6 +6,8 @@ interface PdcaCopy {
   title: string;
   phase: Record<Phase, string>;
   group: Record<Group, string>;
+  legendTitle: string;
+  legend: Record<Exclude<Phase, "none">, string>;
   range: Record<string, string>;
   running: string;
   idle: string;
@@ -30,6 +32,13 @@ const pt: PdcaCopy = {
     plan: "Para planejar",
     none: "Sem fase",
   },
+  legendTitle: "Legenda",
+  legend: {
+    P: "Planejar: ainda não começou",
+    D: "Fazendo: em execução",
+    C: "Conferir: pronto, falta alguém revisar ou aprovar",
+    A: "Agir: bloqueada, precisa de uma ação",
+  },
   range: { "1": "24h", "7": "7 dias", "30": "30 dias" },
   running: "IA trabalhando",
   idle: "sem IA rodando",
@@ -53,6 +62,13 @@ const en: PdcaCopy = {
     doing: "Working",
     plan: "To plan",
     none: "No phase",
+  },
+  legendTitle: "Legend",
+  legend: {
+    P: "Plan: not started yet",
+    D: "Do: in progress",
+    C: "Check: ready, waiting for a review or approval",
+    A: "Act: blocked, needs an action",
   },
   range: { "1": "24h", "7": "7 days", "30": "30 days" },
   running: "agent working",
