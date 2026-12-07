@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import type { AgentTask, Issue, TimelineEntry } from "@multica/core/types";
-import { buildRow, formatSpan, groupRows, historyOf, phaseOf, phaseSince, readingOf, runningIssueIds, segmentsOf, statusChanges, totals } from "./model";
+import type { AgentTask, Issue, IssueSubscriber, TimelineEntry } from "@multica/core/types";
+import { buildRow, formatSpan, groupRows, historyOf, phaseOf, phaseSince, readingOf, runningIssueIds, segmentsOf, statusChanges, totals, trackedSince } from "./model";
 
 const T0 = Date.parse("2026-01-01T00:00:00Z");
 const H = 3_600_000;
@@ -99,6 +99,43 @@ describe("pdca model", () => {
     expect(readingOf({ reading: "unread", at: 12 }, 10, 0, 11)).toBe("unread");
     expect(readingOf({ reading: "unread", at: 12 }, 10, 0, 13)).toBe("read");
     expect(readingOf({ reading: "answered", at: 12 }, 10, 0, 13)).toBe("answered");
+  });
+
+  it("follows the server's unread mark", () => {
+    const server = (unreadAt: number | null, tracked = true) => ({ unreadAt, tracked });
+    // Tracked: opened in another app clears the mark.
+    expect(readingOf(undefined, 10, 0, 0, server(10))).toBe("unread");
+    expect(readingOf(undefined, 10, 0, 0, server(null))).toBe("read");
+    expect(readingOf(undefined, 10, 12, 0, server(10))).toBe("answered");
+    // Marked unread by hand after it was seen, answered or marked here.
+    expect(readingOf(undefined, 10, 0, 13, server(12))).toBe("unread");
+    expect(readingOf(undefined, 10, 11, 0, server(12))).toBe("unread");
+    expect(readingOf({ reading: "answered", at: 11 }, 10, 0, 0, server(12))).toBe("unread");
+    expect(readingOf({ reading: "answered", at: 13 }, 10, 0, 0, server(12))).toBe("answered");
+    // Marked unread here, then read elsewhere.
+    expect(readingOf({ reading: "unread", at: 12 }, 10, 0, 0, server(null, false))).toBe("read");
+    // Not tracked: no mark says nothing.
+    expect(readingOf(undefined, 10, 0, 0, server(null, false))).toBe("unread");
+    expect(readingOf(undefined, 10, 0, 11, server(null, false))).toBe("read");
+  });
+
+  it("trusts a missing mark only when the server would have set one", () => {
+    const changes = [change(1, "in_progress", "blocked")];
+    const reading = (agentStop: number, tracked: number | null, unreadAt?: number | null) =>
+      buildRow(issue("a", "blocked"), past(changes, { agentStop: T0 + agentStop * H, tracked }), none, T0 + 9 * H, undefined, 0, unreadAt).reading;
+    expect(reading(2, T0, null)).toBe("read");
+    expect(reading(2, T0, T0 + 2 * H)).toBe("unread");
+    expect(reading(2, T0)).toBe("unread");
+    expect(reading(2, null, null)).toBe("unread");
+    expect(reading(2, T0 + 3 * H, null)).toBe("unread");
+    expect(reading(0.5, T0, null)).toBe("unread");
+  });
+
+  it("is tracked by a subscription of one's own, not by a delegated one", () => {
+    const own = (reason: string, user_id = "me") =>
+      ({ user_type: "member", user_id, reason, created_at: iso(1) }) as IssueSubscriber;
+    expect(trackedSince([own("creator", "other"), own("commenter")], "me")).toBe(T0 + H);
+    expect(trackedSince([own("creator", "other"), own("delegated")], "me")).toBeNull();
   });
 
   it("takes an answered issue out of the queue until an agent stops on it again", () => {

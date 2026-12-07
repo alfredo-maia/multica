@@ -1,4 +1,4 @@
-import type { AgentTask, Issue, TimelineEntry } from "@multica/core/types";
+import type { AgentTask, Issue, IssueSubscriber, TimelineEntry } from "@multica/core/types";
 
 // PDCA rules, without any UI. Phases are keyed on status keys because the
 // custom statuses of one category belong to different phases.
@@ -60,6 +60,8 @@ export interface History {
   agentStop: number;
   /** When a person last commented, 0 for never. */
   reply: number;
+  /** See `trackedSince`. */
+  tracked?: number | null;
 }
 
 export function historyOf(timeline: readonly TimelineEntry[]): History {
@@ -80,17 +82,40 @@ export interface Mark {
   at: number;
 }
 
+/** The server's own unread mark, the one Multica clears when the issue is opened in any web or desktop app. */
+export interface ServerReading {
+  /** When the issue became unread, null without a mark. */
+  unreadAt: number | null;
+  /** The server marks this member when an agent stops here, so no mark means read. */
+  tracked: boolean;
+}
+
 /**
- * Follows by itself: having the issue open after it stopped reads it, and a
+ * Follows by itself: opening the issue after it stopped reads it, and a
  * person's comment answers it. A mark corrects that until something newer
- * happens or the issue stops again.
+ * happens or the issue stops again. Without `server` (not loaded, or failed)
+ * only this browser's own records count.
  */
-export function readingOf(mark: Mark | undefined, stoppedAt: number, reply: number, seen = 0): Reading {
+export function readingOf(mark: Mark | undefined, stoppedAt: number, reply: number, seen = 0, server?: ServerReading): Reading {
   const marked = mark && mark.at >= stoppedAt ? mark : undefined;
-  const from = marked?.at ?? stoppedAt;
+  const unreadAt = server?.unreadAt ?? null;
+  const from = Math.max(marked?.at ?? stoppedAt, unreadAt ?? 0);
   if (reply > from) return "answered";
   const reading = marked?.reading ?? "unread";
-  return reading === "unread" && seen > from ? "read" : reading;
+  if (reading !== "unread") return unreadAt !== null && unreadAt > marked!.at ? "unread" : reading;
+  if (unreadAt !== null) return "unread";
+  // Marking unread also sets the server's mark: gone means read somewhere else.
+  if (server && (marked || server.tracked)) return "read";
+  return seen > from ? "read" : "unread";
+}
+
+/** Subscriptions for which the server sets an unread mark when an agent stops. */
+const TRACKED: readonly string[] = ["creator", "assignee", "commenter", "mentioned", "manual", "autopilot"];
+
+/** Since when the server tracks what this member has read on an issue, null for never. */
+export function trackedSince(subscribers: readonly IssueSubscriber[], userId: string): number | null {
+  const own = subscribers.find((s) => s.user_type === "member" && s.user_id === userId && TRACKED.includes(s.reason));
+  return own ? Date.parse(own.created_at) || null : null;
 }
 
 /** One segment per status, from creation until now. */
@@ -178,10 +203,16 @@ export function buildRow(
   now: number,
   mark?: Mark,
   seen = 0,
+  /** Undefined while the server's unread marks are unknown. */
+  unreadAt?: number | null,
 ): Row {
   const segments = history ? segmentsOf(issue, history.changes, now) : [];
   const since = history ? phaseSince(segments) : Date.parse(issue.updated_at);
-  const stoppedAt = Math.max(since, history?.agentStop ?? 0);
+  const agentStop = history?.agentStop ?? 0;
+  const stoppedAt = Math.max(since, agentStop);
+  // Only an agent's stop sets the mark, and only for whoever was subscribed by then.
+  const tracked = agentStop >= since && history?.tracked != null && history.tracked <= agentStop;
+  const server = unreadAt === undefined ? undefined : { unreadAt, tracked };
   return {
     issue,
     phase: phaseOf(issue.status),
@@ -189,7 +220,7 @@ export function buildRow(
     since,
     stoppedAt,
     // Without the history a new stop cannot be told from an old one.
-    reading: history ? readingOf(mark, stoppedAt, history.reply, seen) : (mark?.reading ?? "unread"),
+    reading: history ? readingOf(mark, stoppedAt, history.reply, seen, server) : (mark?.reading ?? "unread"),
     running: running.has(issue.id),
     exact: history !== undefined,
   };

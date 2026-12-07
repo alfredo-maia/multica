@@ -3,7 +3,8 @@ import { useAuthStore } from "@multica/core/auth";
 import { defaultStorage } from "@multica/core/platform";
 import type { Mark, Reading } from "./model";
 
-// Personal and kept in this browser: nothing is written to the issue.
+// Personal and kept in this browser. They add to the server's unread marks,
+// which cover only agent results on issues the member is subscribed to.
 
 type Marks = Record<string, Mark>;
 /** Issue id or identifier, as the route named it, to when it was last on screen. */

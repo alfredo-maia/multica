@@ -5,6 +5,7 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { issueUnreadOptions, useMarkIssueRead, useMarkIssueUnread } from "@multica/core/issues/unread";
 import { issueRouteRef, useWorkspacePaths } from "@multica/core/paths";
 import { Button } from "@multica/ui/components/ui/button";
 import { Bug, ChartGantt, CodeXml, Hourglass, ListTodo, type IconComponent } from "@multica/ui/icons";
@@ -76,13 +77,25 @@ export function PdcaPage() {
   const [days, setDays] = useState<(typeof RANGES)[number]>(7);
   const [phase, setPhase] = useState<Phase | null>(null);
 
+  const userId = useAuthStore((s) => s.user?.id) ?? "";
   const issues = useQuery(openIssuesOptions(wsId));
   const { data: tasks } = useQuery(agentTaskSnapshotOptions(wsId));
   const running = useMemo(() => runningIssueIds(tasks ?? []), [tasks]);
   const histories = useQueries({
-    queries: (issues.data ?? []).map((issue) => historyOptions(wsId, issue, running.has(issue.id))),
+    queries: (issues.data ?? []).map((issue) => historyOptions(wsId, issue, running.has(issue.id), userId)),
   });
-  const { marks, seen, mark } = useMarks(wsId, useAuthStore((s) => s.user?.id) ?? "");
+  const { marks, seen, mark } = useMarks(wsId, userId);
+  const { data: unread } = useQuery(issueUnreadOptions(wsId));
+  const unreadAt = useMemo(
+    () => unread && new Map(unread.map((item) => [item.issue_id, Date.parse(item.created_at)])),
+    [unread],
+  );
+  const { mutate: markRead } = useMarkIssueRead(wsId);
+  const { mutate: markUnread } = useMarkIssueUnread(wsId);
+  const setReading = (row: Row, reading: Reading) => {
+    mark(row.issue.id, reading, row.stoppedAt);
+    (reading === "unread" ? markUnread : markRead)(row.issue.id);
+  };
 
   const rows = (issues.data ?? []).map((issue, i) =>
     buildRow(
@@ -92,6 +105,7 @@ export function PdcaPage() {
       now,
       marks[issue.id],
       Math.max(seen[issue.id] ?? 0, seen[issue.identifier] ?? 0),
+      unreadAt && (unreadAt.get(issue.id) ?? null),
     ),
   );
   const groups = groupRows(phase ? rows.filter((row) => row.phase === phase) : rows);
@@ -211,7 +225,7 @@ export function PdcaPage() {
               <ol>
                 {groups[group].map((row, i) => (
                   <IssueRow key={row.issue.id} row={row} place={group === "waiting" ? i + 1 : null} from={from} now={now}
-                    onMark={group === "waiting" || group === "answered" ? (reading) => mark(row.issue.id, reading, row.stoppedAt) : undefined} />
+                    onMark={group === "waiting" || group === "answered" ? (reading) => setReading(row, reading) : undefined} />
                 ))}
               </ol>
             </section>
@@ -272,8 +286,6 @@ function IssueRow({ row, place, from, now, onMark }: {
     <li className="flex flex-col lg:flex-row lg:items-center">
       <AppLink
         href={paths.issueDetail(issueRouteRef(issue))}
-        // The rail records what is read, but compact layouts mount it only with the menu.
-        onClick={() => row.reading === "unread" && onMark?.("read")}
         className={cn(COLUMNS, "min-h-12 min-w-0 flex-1 rounded-md px-2 py-1.5 outline-none hover:bg-accent focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring")}
       >
         <span className="flex min-w-0 items-center gap-2">

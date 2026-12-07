@@ -1,7 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
 import type { Issue } from "@multica/core/types";
-import { historyOf, type History } from "./model";
+import { historyOf, trackedSince, type History } from "./model";
 
 const PAGE = 100;
 const PARALLEL = 4;
@@ -49,10 +49,16 @@ async function limited<T>(run: () => Promise<T>): Promise<T> {
 }
 
 /** Read again only when something happened on the issue or an agent started or stopped. */
-export function historyOptions(wsId: string, issue: Issue, running: boolean) {
+export function historyOptions(wsId: string, issue: Issue, running: boolean, userId: string) {
   return queryOptions({
-    queryKey: ["pdca", wsId, "history", issue.id, issue.status, issue.updated_at, issue.last_activity_at, running] as const,
-    queryFn: () => limited(async () => historyOf(await api.listTimeline(issue.id))),
+    queryKey: ["pdca", wsId, "history", issue.id, issue.status, issue.updated_at, issue.last_activity_at, running, userId] as const,
+    queryFn: () =>
+      limited(async (): Promise<History> => {
+        const history = historyOf(await api.listTimeline(issue.id));
+        // Optional: without it only this browser knows what was read.
+        const subscribers = history.agentStop ? await api.listIssueSubscribers(issue.id).catch(() => []) : [];
+        return { ...history, tracked: trackedSince(subscribers, userId) };
+      }),
     staleTime: Infinity,
     // Keep this issue's old history on screen while the new one loads.
     placeholderData: (previous: History | undefined, query: { queryKey: readonly unknown[] } | undefined) =>
