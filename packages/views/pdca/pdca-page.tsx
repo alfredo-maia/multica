@@ -87,7 +87,7 @@ export function PdcaPage() {
         </div>
       </PageHeader>
 
-      <div className={cn("flex shrink-0 flex-wrap gap-2 pb-3", PAGE_GUTTER)}>
+      <div className={cn("flex shrink-0 flex-wrap gap-2 py-3", PAGE_GUTTER)}>
         {PHASES.map((value) => {
           const count = rows.filter((row) => row.phase === value).length;
           if (value === "none" && count === 0 && phase !== "none") return null;
