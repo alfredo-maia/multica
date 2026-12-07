@@ -1,0 +1,248 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { useQueries, useQuery } from "@tanstack/react-query";
+import { agentTaskSnapshotOptions } from "@multica/core/agents";
+import { useWorkspaceId } from "@multica/core/hooks";
+import { issueRouteRef, useWorkspacePaths } from "@multica/core/paths";
+import { Button } from "@multica/ui/components/ui/button";
+import { ChartGantt } from "@multica/ui/icons";
+import { cn } from "@multica/ui/lib/utils";
+import { ActorAvatar } from "../common/actor-avatar";
+import { useLocale } from "../i18n";
+import { useStatusLabel } from "../issues/utils/status-label";
+import { PAGE_GUTTER, PageHeader } from "../layout/page-header";
+import { AppLink } from "../navigation";
+import { pdcaCopy } from "./copy";
+import { GROUPS, PHASES, buildRow, formatSpan, groupRows, runningIssueIds, totals, type Phase, type Row } from "./model";
+import { openIssuesOptions, statusHistoryOptions } from "./queries";
+
+const DAY_MS = 86_400_000;
+const RANGES = [1, 7, 30] as const;
+const TICKS = 6;
+const COLUMNS = "grid grid-cols-[minmax(0,1fr)_5rem] items-center gap-3 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)_5rem_5rem]";
+
+const BADGE: Record<Phase, string> = {
+  P: "bg-muted text-muted-foreground",
+  D: "bg-warning/15 text-warning",
+  C: "bg-info/15 text-info",
+  A: "bg-destructive/15 text-destructive",
+  none: "bg-muted text-muted-foreground",
+};
+// Thick bars are work or a block; thin ones are waiting.
+const BAR: Record<Phase, string> = {
+  P: "h-1 bg-muted-foreground/30",
+  D: "h-4 bg-warning/70",
+  C: "h-2 bg-info/60",
+  A: "h-4 bg-destructive/60",
+  none: "h-1 bg-muted-foreground/30",
+};
+
+function useNow(intervalMs: number): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), intervalMs);
+    return () => clearInterval(timer);
+  }, [intervalMs]);
+  return now;
+}
+
+export function PdcaPage() {
+  const locale = useLocale();
+  const copy = pdcaCopy(locale);
+  const wsId = useWorkspaceId();
+  const now = useNow(30_000);
+  const [days, setDays] = useState<(typeof RANGES)[number]>(7);
+  const [phase, setPhase] = useState<Phase | null>(null);
+
+  const issues = useQuery(openIssuesOptions(wsId));
+  const { data: tasks } = useQuery(agentTaskSnapshotOptions(wsId));
+  const histories = useQueries({ queries: (issues.data ?? []).map((issue) => statusHistoryOptions(wsId, issue)) });
+
+  const running = useMemo(() => runningIssueIds(tasks ?? []), [tasks]);
+  const rows = (issues.data ?? []).map((issue, i) => buildRow(issue, histories[i]?.data, running, now));
+  const groups = groupRows(phase ? rows.filter((row) => row.phase === phase) : rows);
+  const historyFailed = histories.some((history) => history.isError);
+  const from = now - days * DAY_MS;
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <PageHeader>
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <ChartGantt className="size-4 shrink-0 text-muted-foreground" />
+          <h1 className="truncate text-body font-medium">{copy.title}</h1>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          {RANGES.map((value) => (
+            <Button
+              key={value}
+              size="sm"
+              variant={value === days ? "secondary" : "ghost"}
+              aria-pressed={value === days}
+              onClick={() => setDays(value)}
+            >
+              {copy.range[value]}
+            </Button>
+          ))}
+        </div>
+      </PageHeader>
+
+      <div className={cn("flex shrink-0 flex-wrap gap-2 pb-3", PAGE_GUTTER)}>
+        {PHASES.map((value) => {
+          const count = rows.filter((row) => row.phase === value).length;
+          if (value === "none" && count === 0 && phase !== "none") return null;
+          return (
+            <Button
+              key={value}
+              size="sm"
+              variant={value === phase ? "secondary" : "outline"}
+              aria-pressed={value === phase}
+              onClick={() => setPhase(value === phase ? null : value)}
+            >
+              <PhaseBadge phase={value} />
+              {copy.phase[value]}
+              <span className="tabular-nums text-muted-foreground" data-testid={`pdca-count-${value}`}>
+                {count}
+              </span>
+            </Button>
+          );
+        })}
+      </div>
+
+      {issues.isError && (
+        <div role="alert" className={cn("flex items-center gap-3 pb-3 text-body text-destructive", PAGE_GUTTER)}>
+          {copy.failed}
+          <Button size="sm" variant="outline" onClick={() => void issues.refetch()}>
+            {copy.retry}
+          </Button>
+        </div>
+      )}
+      {historyFailed && (
+        <div role="alert" className={cn("flex items-center gap-3 pb-3 text-caption text-warning", PAGE_GUTTER)}>
+          {copy.historyFailed}
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => histories.forEach((history) => history.isError && void history.refetch())}
+          >
+            {copy.retry}
+          </Button>
+        </div>
+      )}
+
+      <div className={cn("min-h-0 flex-1 overflow-y-auto pb-6", PAGE_GUTTER)}>
+        {issues.isPending && <p className="py-8 text-body text-muted-foreground">{copy.loading}</p>}
+        {issues.data?.length === 0 && <p className="py-8 text-body text-muted-foreground">{copy.empty}</p>}
+        {rows.length > 0 && (
+          <div className={cn(COLUMNS, "sticky top-0 z-10 h-8 border-b bg-background px-2 text-caption text-muted-foreground")}>
+            <span>{copy.issue}</span>
+            <Axis from={from} now={now} days={days} locale={locale} label={copy.history} nowLabel={copy.now} />
+            <span className="hidden text-right lg:block">{copy.doing}</span>
+            <span className="text-right">{copy.waiting}</span>
+          </div>
+        )}
+        {GROUPS.map((group) =>
+          groups[group].length === 0 ? null : (
+            <section key={group} aria-label={copy.group[group]} className="pt-4">
+              <h2 className="px-2 pb-1 text-caption font-medium text-muted-foreground">
+                {`${copy.group[group]} (${groups[group].length})`}
+              </h2>
+              <ol>
+                {groups[group].map((row, i) => (
+                  <IssueRow key={row.issue.id} row={row} place={group === "waiting" ? i + 1 : null} from={from} now={now} />
+                ))}
+              </ol>
+            </section>
+          ),
+        )}
+      </div>
+    </div>
+  );
+}
+
+function PhaseBadge({ phase }: { phase: Phase }) {
+  return (
+    <span className={cn("flex size-5 shrink-0 items-center justify-center rounded text-micro font-semibold", BADGE[phase])}>
+      {phase === "none" ? "?" : phase}
+    </span>
+  );
+}
+
+function Axis({ from, now, days, locale, label, nowLabel }: {
+  from: number;
+  now: number;
+  days: number;
+  locale: string;
+  label: string;
+  nowLabel: string;
+}) {
+  const format = new Intl.DateTimeFormat(
+    locale,
+    days === 1 ? { hour: "2-digit", minute: "2-digit" } : { day: "2-digit", month: "2-digit" },
+  );
+  return (
+    <span role="img" aria-label={label} className="hidden justify-between tabular-nums lg:flex">
+      {Array.from({ length: TICKS }, (_, i) => (
+        <span key={i}>{format.format(from + ((now - from) * i) / TICKS)}</span>
+      ))}
+      <span>{nowLabel}</span>
+    </span>
+  );
+}
+
+function IssueRow({ row, place, from, now }: { row: Row; place: number | null; from: number; now: number }) {
+  const locale = useLocale();
+  const copy = pdcaCopy(locale);
+  const paths = useWorkspacePaths();
+  const label = useStatusLabel(useWorkspaceId());
+  const { issue, phase } = row;
+  const sum = totals(row.segments, from, now);
+  const time = new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short" });
+  const activity = row.running ? copy.running : phase === "D" ? copy.idle : null;
+  return (
+    <li>
+      <AppLink
+        href={paths.issueDetail(issueRouteRef(issue))}
+        className={cn(COLUMNS, "min-h-12 rounded-md px-2 py-1.5 outline-none hover:bg-accent focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring")}
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="w-5 shrink-0 text-right text-caption font-semibold tabular-nums">{place}</span>
+          <PhaseBadge phase={phase} />
+          {issue.assignee_type && issue.assignee_id ? (
+            <ActorAvatar actorType={issue.assignee_type} actorId={issue.assignee_id} size="sm" profileLink={false} />
+          ) : (
+            <span className="size-5 shrink-0" />
+          )}
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-body">{issue.title}</span>
+            <span className="block truncate text-caption text-muted-foreground">
+              {[issue.identifier, label(issue.status), row.exact ? formatSpan(now - row.since) : "…", activity]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+          </span>
+        </span>
+        <span className="relative hidden h-6 overflow-hidden lg:block">
+          {row.segments
+            .filter((segment) => segment.end > from)
+            .map((segment) => {
+              const start = Math.max(segment.start, from);
+              return (
+                <span
+                  key={segment.start}
+                  title={`${label(segment.status)} · ${time.format(segment.start)} → ${segment.end >= now ? copy.now : time.format(segment.end)} (${formatSpan(segment.end - segment.start)})`}
+                  className={cn("absolute top-1/2 min-w-0.5 -translate-y-1/2 rounded-sm", BAR[segment.phase])}
+                  style={{
+                    left: `${((start - from) / (now - from)) * 100}%`,
+                    width: `${((segment.end - start) / (now - from)) * 100}%`,
+                  }}
+                />
+              );
+            })}
+        </span>
+        <span className="hidden text-right text-caption tabular-nums lg:block">{sum.doing ? formatSpan(sum.doing) : "–"}</span>
+        <span className="text-right text-caption tabular-nums">{sum.waiting ? formatSpan(sum.waiting) : "–"}</span>
+      </AppLink>
+    </li>
+  );
+}

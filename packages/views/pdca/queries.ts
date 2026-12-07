@@ -1,0 +1,58 @@
+import { queryOptions } from "@tanstack/react-query";
+import { api } from "@multica/core/api";
+import type { Issue } from "@multica/core/types";
+import { statusChanges } from "./model";
+
+const PAGE = 100;
+const PARALLEL = 4;
+
+// Keys stay outside `issueKeys`: cache updaters there expect their own shapes.
+export function openIssuesOptions(wsId: string) {
+  return queryOptions({
+    queryKey: ["pdca", wsId, "issues"] as const,
+    queryFn: async () => {
+      const byId = new Map<string, Issue>();
+      for (let offset = 0; ; ) {
+        const page = await api.listIssues({
+          status_categories: ["unstarted", "started"],
+          limit: PAGE,
+          offset,
+          sort_by: "created_at",
+          sort_direction: "asc",
+        });
+        for (const issue of page.issues) byId.set(issue.id, issue);
+        offset += page.issues.length;
+        if (page.issues.length === 0 || offset >= page.total) break;
+      }
+      return [...byId.values()];
+    },
+    enabled: wsId.length > 0,
+    staleTime: 0,
+    refetchInterval: 30_000,
+  });
+}
+
+let active = 0;
+const queue: Array<() => void> = [];
+
+/** One history per issue, a few at a time. */
+async function limited<T>(run: () => Promise<T>): Promise<T> {
+  if (active >= PARALLEL) await new Promise<void>((resolve) => queue.push(resolve));
+  else active++;
+  try {
+    return await run();
+  } finally {
+    const next = queue.shift();
+    if (next) next();
+    else active--;
+  }
+}
+
+/** Read again only when the issue's status changed or somebody edited it. */
+export function statusHistoryOptions(wsId: string, issue: Issue) {
+  return queryOptions({
+    queryKey: ["pdca", wsId, "history", issue.id, issue.status, issue.updated_at] as const,
+    queryFn: () => limited(async () => statusChanges(await api.listTimeline(issue.id))),
+    staleTime: Infinity,
+  });
+}
