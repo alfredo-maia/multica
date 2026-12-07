@@ -6,7 +6,10 @@ import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { issueUnreadOptions, useMarkIssueRead, useMarkIssueUnread } from "@multica/core/issues/unread";
+import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
+import { issueWorkflowListOptions } from "@multica/core/issue-workflows/queries";
 import { issueRouteRef, useWorkspacePaths } from "@multica/core/paths";
+import { projectListOptions } from "@multica/core/projects/queries";
 import { Button } from "@multica/ui/components/ui/button";
 import { Bug, ChartGantt, CodeXml, Hourglass, ListTodo, type IconComponent } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
@@ -31,8 +34,11 @@ import {
   type Reading,
   type Row,
 } from "./model";
+import { OUTSIDE, activeIssueIds, groupStages, rowsByWorkflow, stageOf, stageSince } from "./pipeline";
+import { PipelineStrip, StageIcon, useStageBar } from "./pipeline-strip";
 import { ProjectFilter, useProjectFilter } from "./project-filter";
 import { historyOptions, openIssuesOptions } from "./queries";
+import { useSaved } from "./saved";
 
 const DAY_MS = 86_400_000;
 const RANGES = [1, 7, 30] as const;
@@ -80,6 +86,7 @@ export function PdcaPage() {
   // The app unmounts a tab that is not in front; coming back must look the same.
   const savedDays = useRestoredViewState("pdca-days");
   const savedPhase = useRestoredViewState("pdca-phase");
+  const savedStage = useRestoredViewState("pdca-stage");
   const saveView = useViewStateWriter();
   const scrollRef = useRestoredScrollRef("pdca");
   const [days, setDays] = useState(() => RANGES.find((value) => String(value) === savedDays) ?? 7);
@@ -91,6 +98,11 @@ export function PdcaPage() {
   const choosePhase = (value: Phase | null) => {
     setPhase(value);
     saveView("pdca-phase", value ?? undefined);
+  };
+  const [chosenStage, setStage] = useState(savedStage ?? null);
+  const chooseStage = (value: string | null) => {
+    setStage(value);
+    saveView("pdca-stage", value ?? undefined);
   };
 
   const userId = useAuthStore((s) => s.user?.id) ?? "";
@@ -126,7 +138,24 @@ export function PdcaPage() {
   );
   const project = useProjectFilter(wsId, userId, allRows);
   const { rows } = project;
-  const groups = groupRows(phase ? rows.filter((row) => row.phase === phase) : rows);
+
+  const [view, setView] = useSaved(`multica_pdca_view:${userId}:${wsId}`);
+  const byStage = view === "pipeline";
+  const [savedWorkflow, setWorkflow] = useSaved(`multica_pdca_workflow:${userId}:${wsId}`);
+  const workflows = useQuery({ ...issueWorkflowListOptions(wsId), enabled: byStage });
+  const { data: projects } = useQuery(projectListOptions(wsId));
+  const { categoryOf } = useIssueStatuses(wsId);
+  const active = useMemo(() => activeIssueIds(tasks ?? []), [tasks]);
+  const stages = (list: readonly Row[]) => groupStages(list, active, (status) => categoryOf(status) === "unstarted");
+  const pipelines = byStage ? rowsByWorkflow(rows, workflows.data ?? [], projects) : [];
+  const pipeline = pipelines.find((item) => item.workflow.id === savedWorkflow) ?? pipelines[0];
+  // A column of another workflow would hide everything.
+  const stage =
+    chosenStage === OUTSIDE || pipeline?.workflow.steps.some((step) => step.status_key === chosenStage) ? chosenStage : null;
+  const groups = byStage
+    ? stages((pipeline?.rows ?? []).filter((row) => !stage || stageOf(pipeline!.workflow, row.issue.status) === stage))
+    : groupRows(phase ? rows.filter((row) => row.phase === phase) : rows);
+  const groupName = byStage ? copy.pipelineGroup : copy.group;
   const historyFailed = histories.some((history) => history.isError);
   const from = now - days * DAY_MS;
 
@@ -135,8 +164,21 @@ export function PdcaPage() {
       <PageHeader>
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <ChartGantt className="size-4 shrink-0 text-muted-foreground" />
-          <h1 className="sr-only text-body font-medium sm:not-sr-only sm:shrink-0">{copy.title}</h1>
-          <span className="hidden min-w-0 items-center gap-3 truncate text-caption text-muted-foreground md:flex">
+          <h1 className="sr-only">{byStage ? copy.pipeline : copy.title}</h1>
+          <div className="flex shrink-0 items-center gap-0.5">
+            {([["", copy.title], ["pipeline", copy.pipeline]] as const).map(([value, name]) => (
+              <Button
+                key={value}
+                size="sm"
+                variant={(value === "pipeline") === byStage ? "secondary" : "ghost"}
+                aria-pressed={(value === "pipeline") === byStage}
+                onClick={() => setView(value)}
+              >
+                {name}
+              </Button>
+            ))}
+          </div>
+          <span className={cn("hidden min-w-0 items-center gap-3 truncate text-caption text-muted-foreground", !byStage && "md:flex")}>
             {"("}
             {LEGEND.map((value) => {
               const { icon: Icon, color } = ICON[value];
@@ -155,7 +197,7 @@ export function PdcaPage() {
             wsId={wsId}
             value={project.value}
             rows={allRows}
-            waiting={groupRows(allRows).waiting}
+            waiting={(byStage ? stages(allRows) : groupRows(allRows)).waiting}
             onSelect={project.select}
           />
           {RANGES.map((value) => (
@@ -163,6 +205,7 @@ export function PdcaPage() {
               key={value}
               size="sm"
               variant={value === days ? "secondary" : "ghost"}
+              className="max-sm:hidden"
               aria-pressed={value === days}
               onClick={() => chooseDays(value)}
             >
@@ -172,39 +215,71 @@ export function PdcaPage() {
         </div>
       </PageHeader>
 
-      <div className={cn("flex shrink-0 flex-wrap gap-2 py-3", PAGE_GUTTER)}>
-        {PHASES.map((value) => {
-          const count = rows.filter((row) => row.phase === value).length;
-          if (value === "none" && count === 0 && phase !== "none") return null;
-          return (
+      {byStage && pipelines.length > 1 && (
+        <div className={cn("flex shrink-0 flex-wrap gap-1 pt-3", PAGE_GUTTER)}>
+          {pipelines.map(({ workflow, rows: own }) => (
             <Button
-              key={value}
+              key={workflow.id}
               size="sm"
-              variant={value === phase ? "secondary" : "outline"}
-              aria-pressed={value === phase}
-              onClick={() => choosePhase(value === phase ? null : value)}
+              variant={workflow === pipeline?.workflow ? "secondary" : "ghost"}
+              aria-pressed={workflow === pipeline?.workflow}
+              onClick={() => setWorkflow(workflow.id)}
             >
-              <PhaseBadge phase={value} />
-              {copy.phase[value]}
-              <span className="tabular-nums text-muted-foreground" data-testid={`pdca-count-${value}`}>
-                {count}
-              </span>
+              {workflow.name}
+              <span className="tabular-nums text-muted-foreground">{own.length}</span>
             </Button>
-          );
-        })}
-      </div>
+          ))}
+        </div>
+      )}
+      {byStage && pipeline && (
+        <PipelineStrip wsId={wsId} workflow={pipeline.workflow} rows={pipeline.rows} stage={stage} onStage={chooseStage} />
+      )}
+      {byStage && (workflows.isError || workflows.data?.length === 0) && (
+        <div role="alert" className={cn("flex items-center gap-3 py-3 text-body text-destructive", PAGE_GUTTER)}>
+          {copy.noPipeline}
+          <Button size="sm" variant="outline" onClick={() => void workflows.refetch()}>
+            {copy.retry}
+          </Button>
+        </div>
+      )}
 
-      <ul
-        aria-label={copy.legendTitle}
-        className={cn("flex shrink-0 flex-wrap gap-x-5 gap-y-1 pb-3 text-caption text-muted-foreground", PAGE_GUTTER)}
-      >
-        {LEGEND.map((value) => (
-          <li key={value} className="flex items-center gap-2">
-            <span aria-hidden className={cn("h-3 w-6 shrink-0 rounded-sm", BAR[value])} />
-            {copy.legend[value]}
-          </li>
-        ))}
-      </ul>
+      {!byStage && (
+        <>
+          <div className={cn("flex shrink-0 flex-wrap gap-2 py-3", PAGE_GUTTER)}>
+            {PHASES.map((value) => {
+              const count = rows.filter((row) => row.phase === value).length;
+              if (value === "none" && count === 0 && phase !== "none") return null;
+              return (
+                <Button
+                  key={value}
+                  size="sm"
+                  variant={value === phase ? "secondary" : "outline"}
+                  aria-pressed={value === phase}
+                  onClick={() => choosePhase(value === phase ? null : value)}
+                >
+                  <PhaseBadge phase={value} />
+                  {copy.phase[value]}
+                  <span className="tabular-nums text-muted-foreground" data-testid={`pdca-count-${value}`}>
+                    {count}
+                  </span>
+                </Button>
+              );
+            })}
+          </div>
+
+          <ul
+            aria-label={copy.legendTitle}
+            className={cn("flex shrink-0 flex-wrap gap-x-5 gap-y-1 pb-3 text-caption text-muted-foreground", PAGE_GUTTER)}
+          >
+            {LEGEND.map((value) => (
+              <li key={value} className="flex items-center gap-2">
+                <span aria-hidden className={cn("h-3 w-6 shrink-0 rounded-sm", BAR[value])} />
+                {copy.legend[value]}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
 
       {issues.isError && (
         <div role="alert" className={cn("flex items-center gap-3 pb-3 text-body text-destructive", PAGE_GUTTER)}>
@@ -238,19 +313,19 @@ export function PdcaPage() {
             <span>{copy.issue}</span>
             <span className="hidden lg:block">{copy.readingTitle}</span>
             <Axis from={from} now={now} days={days} locale={locale} label={copy.history} nowLabel={copy.now} />
-            <span className="hidden text-right lg:block">{copy.doing}</span>
-            <span className="text-right">{copy.waiting}</span>
+            <span className="hidden text-right lg:block">{byStage ? copy.inStage : copy.doing}</span>
+            <span className="text-right">{byStage ? copy.total : copy.waiting}</span>
           </div>
         )}
         {GROUPS.map((group) =>
           groups[group].length === 0 ? null : (
-            <section key={group} aria-label={copy.group[group]} className="pt-4">
+            <section key={group} aria-label={groupName[group]} className="pt-4">
               <h2 className="px-2 pb-1 text-caption font-medium text-muted-foreground">
-                {`${copy.group[group]} (${groups[group].length})`}
+                {`${groupName[group]} (${groups[group].length})`}
               </h2>
               <ol>
                 {groups[group].map((row, i) => (
-                  <IssueRow key={row.issue.id} row={row} place={group === "waiting" ? i + 1 : null} from={from} now={now}
+                  <IssueRow key={row.issue.id} row={row} place={group === "waiting" ? i + 1 : null} from={from} now={now} byStage={byStage} active={active.has(row.issue.id)}
                     onMark={group === "waiting" || group === "answered" ? (reading) => setReading(row, reading) : undefined} />
                 ))}
               </ol>
@@ -293,11 +368,14 @@ function Axis({ from, now, days, locale, label, nowLabel }: {
   );
 }
 
-function IssueRow({ row, place, from, now, onMark }: {
+function IssueRow({ row, place, from, now, byStage, active, onMark }: {
   row: Row;
   place: number | null;
   from: number;
   now: number;
+  /** Seen through the workflow's columns instead of the PDCA phases. */
+  byStage: boolean;
+  active: boolean;
   /** Only for stopped issues: the others have nothing to answer. */
   onMark?: (reading: Reading) => void;
 }) {
@@ -305,11 +383,17 @@ function IssueRow({ row, place, from, now, onMark }: {
   const copy = pdcaCopy(locale);
   const paths = useWorkspacePaths();
   const { openInNewTab } = useNavigation();
-  const label = useStatusLabel(useWorkspaceId());
+  const wsId = useWorkspaceId();
+  const label = useStatusLabel(wsId);
+  const stageBar = useStageBar(wsId);
   const { issue, phase } = row;
   const sum = totals(row.segments, from, now);
+  const [first, second] = byStage
+    ? [row.exact ? now - stageSince(row) : 0, now - Date.parse(issue.created_at)]
+    : [sum.doing, sum.waiting];
+  const since = !byStage ? row.since : onMark ? row.stoppedAt : stageSince(row);
   const time = new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short" });
-  const activity = row.running ? copy.running : phase === "D" ? copy.idle : null;
+  const activity = row.running ? copy.running : byStage && active ? copy.queuedRun : phase === "D" ? copy.idle : null;
   return (
     <li className="relative flex flex-col">
       <AppLink
@@ -321,7 +405,7 @@ function IssueRow({ row, place, from, now, onMark }: {
       >
         <span className="flex min-w-0 items-center gap-2">
           <span className="w-5 shrink-0 text-right text-caption font-semibold tabular-nums">{place}</span>
-          <PhaseBadge phase={phase} />
+          {byStage ? <StageIcon wsId={wsId} status={issue.status} className="mx-0.5 size-4" /> : <PhaseBadge phase={phase} />}
           {issue.assignee_type && issue.assignee_id ? (
             <ActorAvatar actorType={issue.assignee_type} actorId={issue.assignee_id} size="sm" profileLink={false} />
           ) : (
@@ -330,7 +414,7 @@ function IssueRow({ row, place, from, now, onMark }: {
           <span className="min-w-0 flex-1">
             <span className={cn("block truncate text-body", onMark && row.reading === "unread" && "font-semibold")}>{issue.title}</span>
             <span className="block truncate text-caption text-muted-foreground">
-              {[issue.identifier, label(issue.status), row.exact ? formatSpan(now - row.since) : "…", activity]
+              {[issue.identifier, label(issue.status), row.exact ? formatSpan(now - since) : "…", activity]
                 .filter(Boolean)
                 .join(" · ")}
             </span>
@@ -342,12 +426,14 @@ function IssueRow({ row, place, from, now, onMark }: {
             .filter((segment) => segment.end > from)
             .map((segment) => {
               const start = Math.max(segment.start, from);
+              const bar = byStage ? stageBar(segment.status) : { className: BAR[segment.phase] };
               return (
                 <span
                   key={segment.start}
                   title={`${label(segment.status)} · ${time.format(segment.start)} → ${segment.end >= now ? copy.now : time.format(segment.end)} (${formatSpan(segment.end - segment.start)})`}
-                  className={cn("@container absolute inset-y-0.5 flex min-w-0.5 items-center justify-center overflow-hidden rounded-sm border-r border-background", BAR[segment.phase])}
+                  className={cn("@container absolute inset-y-0.5 flex min-w-0.5 items-center justify-center overflow-hidden rounded-sm border-r border-background", bar.className)}
                   style={{
+                    color: bar.color,
                     left: `${((now - segment.end) / (now - from)) * 100}%`,
                     width: `${((segment.end - start) / (now - from)) * 100}%`,
                   }}
@@ -360,8 +446,8 @@ function IssueRow({ row, place, from, now, onMark }: {
               );
             })}
         </span>
-        <span className="hidden text-right text-caption tabular-nums lg:block">{sum.doing ? formatSpan(sum.doing) : "–"}</span>
-        <span className="text-right text-caption tabular-nums">{sum.waiting ? formatSpan(sum.waiting) : "–"}</span>
+        <span className="hidden text-right text-caption tabular-nums lg:block">{first ? formatSpan(first) : "–"}</span>
+        <span className="text-right text-caption tabular-nums">{second ? formatSpan(second) : "–"}</span>
       </AppLink>
       {onMark && (
         <div role="group" aria-label={`${issue.identifier}: ${copy.readingTitle}`} className={READING}>

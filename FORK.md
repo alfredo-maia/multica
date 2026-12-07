@@ -56,7 +56,7 @@ A branch antiga fica intacta. Para desistir no meio: `git cherry-pick --abort`.
 
 ### 2. Conferir o que mudou
 
-- **Status:** status novo no quadro aparece em "Sem fase" até entrar em `PHASE_BY_STATUS`, em `packages/views/pdca/model.ts`.
+- **Status:** status novo no quadro aparece em "Sem fase" até entrar em `PHASE_BY_STATUS`, em `packages/views/pdca/model.ts`. A visão Esteira segue sozinha os fluxos cadastrados no Multica.
 - **Servidor de teste:** trocar a versão da imagem em `fork/test-env/docker-compose.yml`.
 - **Este arquivo:** trocar a base atual e os números dos exemplos.
 - **Controle dos agentes:** ver se o app oficial mudou nesses arquivos e se `apps/desktop/src/main/fork/` precisa acompanhar:

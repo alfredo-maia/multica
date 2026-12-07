@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { defaultStorage } from "@multica/core/platform";
 import { projectListOptions } from "@multica/core/projects/queries";
 import { Button } from "@multica/ui/components/ui/button";
 import { ChevronDown, FolderKanban } from "@multica/ui/icons";
@@ -9,6 +8,7 @@ import { PickerEmpty, PickerItem, PropertyPicker } from "../issues/components/pi
 import { ProjectIcon } from "../projects/components/project-icon";
 import { pdcaCopy } from "./copy";
 import type { Row } from "./model";
+import { useSaved } from "./saved";
 
 const ALL = "";
 const NO_PROJECT = "none";
@@ -17,23 +17,17 @@ const plain = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toL
 
 /** The project on screen, remembered per person and workspace. */
 export function useProjectFilter(wsId: string, userId: string, rows: readonly Row[]) {
-  const key = `multica_pdca_project:${userId}:${wsId}`;
-  const [state, setState] = useState(() => ({ key, value: defaultStorage.getItem(key) ?? ALL }));
-  if (state.key !== key) setState({ key, value: defaultStorage.getItem(key) ?? ALL });
-
+  const [saved, select] = useSaved(`multica_pdca_project:${userId}:${wsId}`);
   const { data: projects } = useQuery(projectListOptions(wsId));
   const used = new Set(rows.map(projectOf));
   // A deleted project would leave the page empty with no way to see why.
   const gone =
-    state.value !== NO_PROJECT && !used.has(state.value) && projects && !projects.some((project) => project.id === state.value);
-  const value = gone ? ALL : state.value;
+    saved !== NO_PROJECT && !used.has(saved) && projects && !projects.some((project) => project.id === saved);
+  const value = gone ? ALL : saved;
   return {
     value,
     rows: value === ALL ? rows : rows.filter((row) => projectOf(row) === value),
-    select: (next: string) => {
-      defaultStorage.setItem(key, next);
-      setState({ key, value: next });
-    },
+    select,
   };
 }
 

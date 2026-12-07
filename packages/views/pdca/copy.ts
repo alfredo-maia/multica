@@ -4,6 +4,13 @@ import type { Group, Phase, Reading } from "./model";
 
 interface PdcaCopy {
   title: string;
+  pipeline: string;
+  pipelineGroup: Record<Group, string>;
+  noPipeline: string;
+  outside: string;
+  inStage: string;
+  total: string;
+  queuedRun: string;
   phase: Record<Phase, string>;
   group: Record<Group, string>;
   legendTitle: string;
@@ -33,6 +40,19 @@ interface PdcaCopy {
 
 const pt: PdcaCopy = {
   title: "PDCA",
+  pipeline: "Esteira",
+  pipelineGroup: {
+    waiting: "Sua fila · quem parou primeiro",
+    answered: "Respondidas · aguardando andamento",
+    doing: "Com a IA",
+    plan: "Ainda não começou",
+    none: "Sem fase",
+  },
+  noPipeline: "Não foi possível carregar a esteira.",
+  outside: "Fora da esteira",
+  inStage: "Na etapa",
+  total: "Total",
+  queuedRun: "IA vai começar",
   phase: { P: "Backlog", D: "Codando", C: "QA", A: "Esperando", none: "Sem fase" },
   group: {
     waiting: "Sua fila · quem parou primeiro",
@@ -73,6 +93,19 @@ const pt: PdcaCopy = {
 
 const en: PdcaCopy = {
   title: "PDCA",
+  pipeline: "Pipeline",
+  pipelineGroup: {
+    waiting: "Your queue · first stopped first",
+    answered: "Answered · waiting to move on",
+    doing: "With the agent",
+    plan: "Not started yet",
+    none: "No phase",
+  },
+  noPipeline: "Could not load the pipeline.",
+  outside: "Outside the pipeline",
+  inStage: "On stage",
+  total: "Total",
+  queuedRun: "agent about to start",
   phase: { P: "Backlog", D: "Coding", C: "QA", A: "Waiting", none: "No phase" },
   group: {
     waiting: "Your queue · first stopped first",

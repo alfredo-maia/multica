@@ -181,6 +181,8 @@ export interface Row {
   running: boolean;
   /** The last stop: entering Conferir/Agir, or an agent finishing there. */
   stoppedAt: number;
+  /** When an agent last finished here, 0 for never or unknown. */
+  agentStop: number;
   reading: Reading;
   /** False until the history arrived: `since` is then only a fallback. */
   exact: boolean;
@@ -219,6 +221,7 @@ export function buildRow(
     segments,
     since,
     stoppedAt,
+    agentStop,
     // Without the history a new stop cannot be told from an old one.
     reading: history ? readingOf(mark, stoppedAt, history.reply, seen, server) : (mark?.reading ?? "unread"),
     running: running.has(issue.id),

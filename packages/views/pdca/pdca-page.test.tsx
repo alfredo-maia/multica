@@ -13,6 +13,7 @@ vi.mock("@multica/core/api", () => ({
     listTimeline: vi.fn(),
     listIssueSubscribers: vi.fn(),
     listIssueUnread: vi.fn(),
+    listIssueWorkflows: vi.fn(),
     markIssueRead: vi.fn(),
     markIssueUnread: vi.fn(),
   },
@@ -34,6 +35,14 @@ vi.mock("@multica/core/projects/queries", () => ({
   projectListOptions: () => ({ queryKey: ["projects"], queryFn: async () => [{ id: "p1", title: "Expedição" }, { id: "p2", title: "Vendas" }, { id: "p3", title: "Vazio" }] }),
 }));
 vi.mock("../projects/components/project-icon", () => ({ ProjectIcon: () => null }));
+vi.mock("@multica/core/issue-statuses/hooks", () => ({
+  useIssueStatuses: () => ({
+    categoryOf: (key: string) => (["backlog", "todo"].includes(key) ? "unstarted" : key === "done" ? "done" : key === "cancelled" ? "closed" : "started"),
+    colorOf: () => null,
+    iconOf: () => null,
+  }),
+}));
+vi.mock("../workflows/step-handler", () => ({ useStepHandlerLabel: () => (step?: { handler: { id?: string } }) => step?.handler.id ?? null }));
 vi.mock("../common/actor-avatar", () => ({ ActorAvatar: () => null }));
 vi.mock("../i18n", () => ({ useLocale: () => "pt-BR", useT: () => ({ t: () => "" }) }));
 vi.mock("../issues/utils/status-label", () => ({ useStatusLabel: () => (status: string) => status }));
@@ -75,6 +84,11 @@ beforeEach(() => {
   vi.mocked(api.listIssueSubscribers).mockResolvedValue([{ user_type: "member", user_id: "me", reason: "creator", created_at: ago(50) }] as never);
   vi.mocked(api.listIssueUnread).mockResolvedValue([{ issue_id: "late", outcome: "completed", agent_id: null, task_id: null, comment_id: null, created_at: ago(2) }]);
   vi.mocked(api.markIssueRead).mockResolvedValue(undefined as never);
+  const step = (status_key: string, id?: string) => ({ status_key, instructions: "", handler: id ? { type: "agent", id } : { type: "none" } });
+  vi.mocked(api.listIssueWorkflows).mockResolvedValue({
+    total: 1,
+    workflows: [{ id: "fast", name: "Fast", is_default: true, steps: [step("backlog"), step("todo", "triagem"), step("in_review", "qa"), step("blocked"), step("done"), step("cancelled")] }],
+  } as never);
   vi.mocked(api.markIssueUnread).mockResolvedValue(undefined as never);
 });
 afterEach(() => {
@@ -139,6 +153,31 @@ describe("PdcaPage", () => {
     localStorage.setItem("multica_pdca_project:me:ws", "deleted");
     open();
     await waitFor(() => expect(screen.getAllByRole("link")).toHaveLength(5));
+  });
+
+  it("shows the same queue by the workflow's columns, and remembers the view", async () => {
+    const { unmount } = open();
+    fireEvent.click(await screen.findByRole("button", { name: "Esteira" }));
+    const strip = within(await screen.findByRole("group", { name: "Fast" }));
+    expect(strip.getAllByRole("button").map((el) => el.textContent)).toEqual(["backlog0", "todotriagem1", "in_reviewqa1", "blocked2", "Fora da esteira1"]);
+    await waitFor(() => expect(group(/^Sua fila/).getAllByRole("link")).toHaveLength(3));
+    expect(group(/^Com a IA/).getByText("Title busy")).toBeInTheDocument();
+    expect(pressed("T-1")).toBe("Não lido");
+    fireEvent.click(strip.getByRole("button", { name: /^in_review/ }));
+    expect(screen.getAllByRole("link")).toHaveLength(1);
+    unmount();
+    open();
+    expect(await screen.findByRole("group", { name: "Fast" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "PDCA" }));
+    expect(screen.getByTestId("pdca-count-A")).toBeInTheDocument();
+  });
+
+  it("offers to retry when the workflows do not load", async () => {
+    vi.mocked(api.listIssueWorkflows).mockRejectedValueOnce(new Error("offline"));
+    open();
+    fireEvent.click(await screen.findByRole("button", { name: "Esteira" }));
+    fireEvent.click(within(await screen.findByRole("alert")).getByRole("button", { name: "Tentar de novo" }));
+    expect(await screen.findByRole("group", { name: "Fast" })).toBeInTheDocument();
   });
 
   it("opens issues in another tab of the app, in place on the web", async () => {
