@@ -29,8 +29,12 @@ vi.mock("@multica/core/paths", () => ({
   useWorkspacePaths: () => ({ issueDetail: (ref: string) => `/acme/issues/${ref}` }),
   issueRouteRef: (issue: { identifier: string }) => issue.identifier,
 }));
+vi.mock("@multica/core/projects/queries", () => ({
+  projectListOptions: () => ({ queryKey: ["projects"], queryFn: async () => [{ id: "p1", title: "Expedição" }, { id: "p2", title: "Vendas" }, { id: "p3", title: "Vazio" }] }),
+}));
+vi.mock("../projects/components/project-icon", () => ({ ProjectIcon: () => null }));
 vi.mock("../common/actor-avatar", () => ({ ActorAvatar: () => null }));
-vi.mock("../i18n", () => ({ useLocale: () => "pt-BR" }));
+vi.mock("../i18n", () => ({ useLocale: () => "pt-BR", useT: () => ({ t: () => "" }) }));
 vi.mock("../issues/utils/status-label", () => ({ useStatusLabel: () => (status: string) => status }));
 vi.mock("../layout/page-header", () => ({ PAGE_GUTTER: "", PageHeader: ({ children }: { children: ReactNode }) => <header>{children}</header> }));
 vi.mock("../navigation", () => ({ AppLink: ({ href, children }: { href: string; children: ReactNode }) => <a href={href}>{children}</a> }));
@@ -92,6 +96,36 @@ describe("PdcaPage", () => {
     expect(screen.getAllByRole("link")).toHaveLength(1);
     fireEvent.click(filter);
     expect(screen.getAllByRole("link")).toHaveLength(5);
+  });
+
+  it("filters by project, counts only its issues and remembers it", async () => {
+    const project: Record<string, string> = { late: "p1", early: "p2", todo: "p1" };
+    vi.mocked(api.listIssues).mockResolvedValue({ issues: ISSUES.map((i) => ({ ...i, project_id: project[i.id] ?? null })), total: ISSUES.length } as never);
+    const { unmount } = open();
+    fireEvent.click(await screen.findByRole("button", { name: "Projeto: Todos os projetos" }));
+    const option = await screen.findByRole("button", { name: /^Expedição/ });
+    await waitFor(() => expect(option).toHaveTextContent("1 na fila"));
+    expect(screen.queryByRole("button", { name: /^Vazio/ })).toBeNull();
+    fireEvent.change(screen.getByPlaceholderText("Buscar projeto…"), { target: { value: "expedicao" } });
+    expect(screen.queryByRole("button", { name: /^Vendas/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Expedição/ }));
+    const shown = () => screen.getAllByRole("link", { hidden: true }).map((a) => a.getAttribute("href")).sort();
+    await waitFor(() => expect(shown()).toEqual(["/acme/issues/T-1", "/acme/issues/T-4"]));
+    expect(screen.getByTestId("pdca-count-A")).toHaveTextContent("0");
+    unmount();
+    open();
+    expect(await screen.findByRole("button", { name: "Projeto: Expedição" })).toBeInTheDocument();
+    await waitFor(() => expect(shown()).toEqual(["/acme/issues/T-1", "/acme/issues/T-4"]));
+  });
+
+  it("says when the project has no open issue, and forgets a deleted one", async () => {
+    localStorage.setItem("multica_pdca_project:me:ws", "p3");
+    const { unmount } = open();
+    expect(await screen.findByText("Nenhuma tarefa aberta neste projeto")).toBeInTheDocument();
+    unmount();
+    localStorage.setItem("multica_pdca_project:me:ws", "deleted");
+    open();
+    await waitFor(() => expect(screen.getAllByRole("link")).toHaveLength(5));
   });
 
   it("takes unread and read from the server, and follows its changes", async () => {

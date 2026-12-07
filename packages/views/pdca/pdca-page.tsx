@@ -30,6 +30,7 @@ import {
   type Reading,
   type Row,
 } from "./model";
+import { ProjectFilter, useProjectFilter } from "./project-filter";
 import { historyOptions, openIssuesOptions } from "./queries";
 
 const DAY_MS = 86_400_000;
@@ -97,7 +98,7 @@ export function PdcaPage() {
     (reading === "unread" ? markUnread : markRead)(row.issue.id);
   };
 
-  const rows = (issues.data ?? []).map((issue, i) =>
+  const allRows = (issues.data ?? []).map((issue, i) =>
     buildRow(
       issue,
       histories[i]?.data,
@@ -108,6 +109,8 @@ export function PdcaPage() {
       unreadAt && (unreadAt.get(issue.id) ?? null),
     ),
   );
+  const project = useProjectFilter(wsId, userId, allRows);
+  const { rows } = project;
   const groups = groupRows(phase ? rows.filter((row) => row.phase === phase) : rows);
   const historyFailed = histories.some((history) => history.isError);
   const from = now - days * DAY_MS;
@@ -117,7 +120,7 @@ export function PdcaPage() {
       <PageHeader>
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <ChartGantt className="size-4 shrink-0 text-muted-foreground" />
-          <h1 className="shrink-0 text-body font-medium">{copy.title}</h1>
+          <h1 className="sr-only text-body font-medium sm:not-sr-only sm:shrink-0">{copy.title}</h1>
           <span className="hidden min-w-0 items-center gap-3 truncate text-caption text-muted-foreground md:flex">
             {"("}
             {LEGEND.map((value) => {
@@ -133,6 +136,13 @@ export function PdcaPage() {
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-1">
+          <ProjectFilter
+            wsId={wsId}
+            value={project.value}
+            rows={allRows}
+            waiting={groupRows(allRows).waiting}
+            onSelect={project.select}
+          />
           {RANGES.map((value) => (
             <Button
               key={value}
@@ -205,6 +215,9 @@ export function PdcaPage() {
       <div className={cn("min-h-0 flex-1 overflow-y-auto pb-6", PAGE_GUTTER)}>
         {issues.isPending && <p className="py-8 text-body text-muted-foreground">{copy.loading}</p>}
         {issues.data?.length === 0 && <p className="py-8 text-body text-muted-foreground">{copy.empty}</p>}
+        {allRows.length > 0 && rows.length === 0 && (
+          <p className="py-8 text-body text-muted-foreground">{copy.emptyProject}</p>
+        )}
         {rows.length > 0 && (
           <div className="sticky top-0 z-10 flex h-8 items-center border-b bg-background text-caption text-muted-foreground">
             <div className={cn(COLUMNS, "min-w-0 flex-1 px-2")}>

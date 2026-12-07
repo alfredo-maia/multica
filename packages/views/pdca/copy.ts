@@ -18,6 +18,12 @@ interface PdcaCopy {
   issue: string;
   history: string;
   empty: string;
+  emptyProject: string;
+  project: string;
+  allProjects: string;
+  noProject: string;
+  searchProject: string;
+  queued: (count: number) => string;
   loading: string;
   failed: string;
   historyFailed: string;
@@ -52,6 +58,12 @@ const pt: PdcaCopy = {
   issue: "Tarefa",
   history: "Histórico",
   empty: "Nenhuma tarefa aberta",
+  emptyProject: "Nenhuma tarefa aberta neste projeto",
+  project: "Projeto",
+  allProjects: "Todos os projetos",
+  noProject: "Sem projeto",
+  searchProject: "Buscar projeto…",
+  queued: (count) => `${count} na fila`,
   loading: "Carregando…",
   failed: "Não foi possível carregar as tarefas.",
   historyFailed: "Parte do histórico não carregou; a ordem pode estar incompleta.",
@@ -86,6 +98,12 @@ const en: PdcaCopy = {
   issue: "Issue",
   history: "History",
   empty: "No open issues",
+  emptyProject: "No open issues in this project",
+  project: "Project",
+  allProjects: "All projects",
+  noProject: "No project",
+  searchProject: "Search projects…",
+  queued: (count) => `${count} in queue`,
   loading: "Loading…",
   failed: "Could not load the issues.",
   historyFailed: "Some history did not load; the order may be incomplete.",
