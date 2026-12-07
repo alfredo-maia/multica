@@ -1,0 +1,25 @@
+# Local test server for the fork's web UI: official backend, empty database,
+# only on 127.0.0.1, never started on boot.
+name: multica-fork-test
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment: { POSTGRES_DB: multica, POSTGRES_USER: multica, POSTGRES_PASSWORD: multica }
+    ports: ["127.0.0.1:15439:5432"]
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    restart: "no"
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U multica -d multica"], interval: 3s, timeout: 3s, retries: 20 }
+  backend:
+    image: ghcr.io/multica-ai/multica-backend:v0.14.1
+    depends_on: { postgres: { condition: service_healthy } }
+    environment:
+      DATABASE_URL: postgres://multica:multica@postgres:5432/multica?sslmode=disable
+      PORT: "8080"
+      JWT_SECRET: local-test-only-not-a-secret-0123456789abcdef
+      APP_ENV: development
+      MULTICA_DEV_VERIFICATION_CODE: "888888"
+      FRONTEND_ORIGIN: http://localhost:3900
+      DO_NOT_TRACK: "1"
+    ports: ["127.0.0.1:18090:8080"]
+    restart: "no"
+volumes: { pgdata: {} }
