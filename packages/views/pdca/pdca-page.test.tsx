@@ -92,6 +92,14 @@ describe("PdcaPage", () => {
     expect(group(/^Sem fase/).getByText("Title odd")).toBeInTheDocument();
   });
 
+  it("draws the present on the left and the past on the right", async () => {
+    open();
+    const bar = async (status: string) => parseFloat((await screen.findByTitle(new RegExp(`^${status} .*\\(19h|^${status} .*\\(20h`))).style.left);
+    expect(await bar("blocked")).toBeCloseTo(0);
+    const before = screen.getAllByTitle(/^in_progress /).map((el) => parseFloat(el.style.left));
+    expect(Math.min(...before)).toBeGreaterThan(0);
+  });
+
   it("filters by phase and back", async () => {
     open();
     await screen.findByText("Title late");

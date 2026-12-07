@@ -44,8 +44,9 @@ const ICON: Record<(typeof LEGEND)[number], { icon: IconComponent; color: string
   A: { icon: Hourglass, color: "text-destructive" },
 };
 const TICKS = 6;
-const COLUMNS = "grid grid-cols-[minmax(0,1fr)_5rem] items-center gap-3 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)_4rem_4rem]";
-const READING_WIDTH = "lg:w-56 lg:shrink-0";
+const COLUMNS = "grid grid-cols-[minmax(0,1fr)_5rem] items-center gap-3 lg:grid-cols-[20rem_13.5rem_minmax(0,1fr)_4rem_4rem]";
+// Over the empty second column: buttons cannot sit inside the row's link.
+const READING = "flex gap-0.5 pl-3 lg:absolute lg:top-1/2 lg:left-[21.25rem] lg:w-[13.5rem] lg:-translate-y-1/2 lg:pl-0";
 
 const BADGE: Record<Phase, string> = {
   P: "bg-muted text-muted-foreground",
@@ -233,14 +234,12 @@ export function PdcaPage() {
           <p className="py-8 text-body text-muted-foreground">{copy.emptyProject}</p>
         )}
         {rows.length > 0 && (
-          <div className="sticky top-0 z-10 flex h-8 items-center border-b bg-background text-caption text-muted-foreground">
-            <div className={cn(COLUMNS, "min-w-0 flex-1 px-2")}>
+          <div className={cn(COLUMNS, "sticky top-0 z-10 h-8 border-b bg-background px-2 text-caption text-muted-foreground")}>
             <span>{copy.issue}</span>
+            <span className="hidden lg:block">{copy.readingTitle}</span>
             <Axis from={from} now={now} days={days} locale={locale} label={copy.history} nowLabel={copy.now} />
             <span className="hidden text-right lg:block">{copy.doing}</span>
             <span className="text-right">{copy.waiting}</span>
-            </div>
-            <span className={cn("hidden pl-3 lg:block", READING_WIDTH)}>{copy.readingTitle}</span>
           </div>
         )}
         {GROUPS.map((group) =>
@@ -271,6 +270,7 @@ function PhaseBadge({ phase }: { phase: Phase }) {
   );
 }
 
+/** Now is on the left, next to the buttons; the past goes right. */
 function Axis({ from, now, days, locale, label, nowLabel }: {
   from: number;
   now: number;
@@ -285,10 +285,10 @@ function Axis({ from, now, days, locale, label, nowLabel }: {
   );
   return (
     <span role="img" aria-label={label} className="hidden justify-between tabular-nums lg:flex">
-      {Array.from({ length: TICKS }, (_, i) => (
-        <span key={i}>{format.format(from + ((now - from) * i) / TICKS)}</span>
-      ))}
       <span>{nowLabel}</span>
+      {Array.from({ length: TICKS }, (_, i) => (
+        <span key={i} className={cn(i % 2 === 0 && "max-xl:hidden")}>{format.format(now - ((now - from) * (i + 1)) / TICKS)}</span>
+      ))}
     </span>
   );
 }
@@ -311,13 +311,13 @@ function IssueRow({ row, place, from, now, onMark }: {
   const time = new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short" });
   const activity = row.running ? copy.running : phase === "D" ? copy.idle : null;
   return (
-    <li className="flex flex-col lg:flex-row lg:items-center">
+    <li className="relative flex flex-col">
       <AppLink
         href={paths.issueDetail(issueRouteRef(issue))}
         // App only: the issue opens in the next tab, or in the one it already has.
         target={openInNewTab && "_blank"}
         newTabTitle={issue.identifier}
-        className={cn(COLUMNS, "min-h-12 min-w-0 flex-1 rounded-md px-2 py-1.5 outline-none hover:bg-accent focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring")}
+        className={cn(COLUMNS, "min-h-12 min-w-0 rounded-md px-2 py-1.5 outline-none hover:bg-accent focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring")}
       >
         <span className="flex min-w-0 items-center gap-2">
           <span className="w-5 shrink-0 text-right text-caption font-semibold tabular-nums">{place}</span>
@@ -336,6 +336,7 @@ function IssueRow({ row, place, from, now, onMark }: {
             </span>
           </span>
         </span>
+        <span className="hidden lg:block" />
         <span className="relative hidden h-6 overflow-hidden lg:block">
           {row.segments
             .filter((segment) => segment.end > from)
@@ -347,7 +348,7 @@ function IssueRow({ row, place, from, now, onMark }: {
                   title={`${label(segment.status)} · ${time.format(segment.start)} → ${segment.end >= now ? copy.now : time.format(segment.end)} (${formatSpan(segment.end - segment.start)})`}
                   className={cn("@container absolute inset-y-0.5 flex min-w-0.5 items-center justify-center overflow-hidden rounded-sm border-r border-background", BAR[segment.phase])}
                   style={{
-                    left: `${((start - from) / (now - from)) * 100}%`,
+                    left: `${((now - segment.end) / (now - from)) * 100}%`,
                     width: `${((segment.end - start) / (now - from)) * 100}%`,
                   }}
                 >
@@ -362,9 +363,9 @@ function IssueRow({ row, place, from, now, onMark }: {
         <span className="hidden text-right text-caption tabular-nums lg:block">{sum.doing ? formatSpan(sum.doing) : "–"}</span>
         <span className="text-right text-caption tabular-nums">{sum.waiting ? formatSpan(sum.waiting) : "–"}</span>
       </AppLink>
-      <div role="group" aria-label={`${issue.identifier}: ${copy.readingTitle}`} className={cn("flex gap-0.5 pl-3", READING_WIDTH)}>
-        {onMark &&
-          READINGS.map((reading) => (
+      {onMark && (
+        <div role="group" aria-label={`${issue.identifier}: ${copy.readingTitle}`} className={READING}>
+          {READINGS.map((reading) => (
             <Button
               key={reading}
               size="xs"
@@ -376,7 +377,8 @@ function IssueRow({ row, place, from, now, onMark }: {
               {copy.reading[reading]}
             </Button>
           ))}
-      </div>
+        </div>
+      )}
     </li>
   );
 }
