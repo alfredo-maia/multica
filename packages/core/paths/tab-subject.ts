@@ -53,6 +53,7 @@ export type TabSubject =
   | { kind: "chat"; sessionId: string | null }
   /** A creation flow that has not produced a resource yet. */
   | { kind: "flow"; flow: "create-agent" }
+  | { kind: "pdca" }
   /** An unrecognized URL. Never impersonate a real page. */
   | { kind: "unknown" };
 
@@ -106,6 +107,8 @@ export function parseTabSubject(url: string): TabSubject {
       return id
         ? { kind: "actor", actorType: "squad", id }
         : { kind: "page", page: "squads" };
+    case "pdca":
+      return { kind: "pdca" };
     case "usage":
       return { kind: "page", page: "usage" };
     case "inbox":
@@ -188,7 +191,8 @@ export function tabSubjectKey(subject: TabSubject): string {
       return `chat:${subject.sessionId ?? ""}`;
     case "flow":
       return `flow:${subject.flow}`;
+    case "pdca":
     case "unknown":
-      return "unknown";
+      return subject.kind;
   }
 }

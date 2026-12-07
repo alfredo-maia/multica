@@ -30,6 +30,7 @@ import { DesktopChooseRuntimePage } from "./components/desktop-choose-runtime-pa
 import { AgentCreatedPage } from "./pages/agent-created-page";
 import { SquadsPage, SquadDetailPage as SquadDetailPageView } from "@multica/views/squads/components";
 import { AllViewsPage } from "@multica/views/issue-views";
+import { PdcaPage, PdcaSeenRecorder } from "@multica/views/pdca";
 import { InboxPage } from "@multica/views/inbox";
 import { ChatPage } from "@multica/views/chat";
 import { SettingsPage } from "@multica/views/settings";
@@ -139,7 +140,7 @@ export const appRoutes: RouteObject[] = [
               </IssueViewUrlSync>
             ),
           },
-          { path: "issues/:id", element: <IssueDetailPage /> },
+          { path: "issues/:id", element: <><PdcaSeenRecorder /><IssueDetailPage /></> },
           {
             // The issue, opened on the newest version of one deliverable.
             path: "issues/:id/deliverables/:name",
@@ -181,7 +182,8 @@ export const appRoutes: RouteObject[] = [
           { path: "squads", element: <SquadsPage /> },
           { path: "views", element: <AllViewsPage /> },
           { path: "squads/:id", element: <SquadDetailPageView /> },
-          { path: "inbox", element: <InboxPage /> },
+          { path: "pdca", element: <PdcaPage /> },
+          { path: "inbox", element: <><PdcaSeenRecorder /><InboxPage /></> },
           { path: "chat", element: <ChatPage /> },
           { path: "attachments/:id/preview", element: <AttachmentPreviewRoute /> },
           { path: "usage", element: <DashboardPage /> },

@@ -1,0 +1,145 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "@multica/core/api";
+import { issueUnreadKeys } from "@multica/core/issues/unread";
+import { PdcaPage } from "./pdca-page";
+
+vi.mock("@multica/core/api", () => ({
+  api: {
+    listIssues: vi.fn(),
+    listTimeline: vi.fn(),
+    listIssueSubscribers: vi.fn(),
+    listIssueUnread: vi.fn(),
+    markIssueRead: vi.fn(),
+    markIssueUnread: vi.fn(),
+  },
+}));
+vi.mock("@multica/core/agents", () => ({
+  agentTaskSnapshotOptions: () => ({ queryKey: ["tasks"], queryFn: async () => [{ issue_id: "busy", status: "running" }] }),
+}));
+vi.mock("@multica/core/auth", () => ({
+  useAuthStore: Object.assign((select: (s: unknown) => unknown) => select({ user: { id: "me" } }), {
+    getState: () => ({ user: { id: "me" } }),
+  }),
+}));
+vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws" }));
+vi.mock("@multica/core/paths", () => ({
+  useWorkspacePaths: () => ({ issueDetail: (ref: string) => `/acme/issues/${ref}` }),
+  issueRouteRef: (issue: { identifier: string }) => issue.identifier,
+}));
+vi.mock("../common/actor-avatar", () => ({ ActorAvatar: () => null }));
+vi.mock("../i18n", () => ({ useLocale: () => "pt-BR" }));
+vi.mock("../issues/utils/status-label", () => ({ useStatusLabel: () => (status: string) => status }));
+vi.mock("../layout/page-header", () => ({ PAGE_GUTTER: "", PageHeader: ({ children }: { children: ReactNode }) => <header>{children}</header> }));
+vi.mock("../navigation", () => ({ AppLink: ({ href, children }: { href: string; children: ReactNode }) => <a href={href}>{children}</a> }));
+
+const H = 3_600_000;
+const ago = (hours: number) => new Date(Date.now() - hours * H).toISOString();
+const issue = (id: string, number: number, status: string) => ({
+  id, number, status, identifier: `T-${number}`, title: `Title ${id}`, created_at: ago(50), updated_at: ago(1), last_activity_at: ago(1),
+});
+const moved = (hours: number, to: string) => ({ type: "activity", id: `${to}${hours}`, action: "status_changed", created_at: ago(hours), details: { from: "in_progress", to } });
+const finished = (hours: number) => ({ type: "activity", id: `f${hours}`, action: "task_completed", created_at: ago(hours) });
+
+const ISSUES = [issue("late", 1, "in_review"), issue("early", 2, "blocked"), issue("busy", 3, "blocked"), issue("todo", 4, "todo"), issue("odd", 5, "status_novo")];
+const TIMELINES: Record<string, unknown[]> = {
+  late: [moved(3, "in_review"), finished(2)],
+  early: [moved(20, "blocked"), finished(19)],
+  busy: [moved(30, "blocked")],
+};
+
+let client: QueryClient;
+const open = () => {
+  client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  return render(<QueryClientProvider client={client}><PdcaPage /></QueryClientProvider>);
+};
+const group = (name: RegExp) => within(screen.getByRole("region", { name }));
+const readings = (id: string) => within(screen.getByRole("group", { name: new RegExp(`^${id}:`) }));
+const pressed = (id: string) => readings(id).getByRole("button", { pressed: true }).textContent;
+
+beforeEach(() => {
+  localStorage.clear();
+  vi.mocked(api.listIssues).mockResolvedValue({ issues: ISSUES, total: ISSUES.length } as never);
+  vi.mocked(api.listTimeline).mockImplementation(async (id) => (TIMELINES[id] ?? []) as never);
+  vi.mocked(api.listIssueSubscribers).mockResolvedValue([{ user_type: "member", user_id: "me", reason: "creator", created_at: ago(50) }] as never);
+  vi.mocked(api.listIssueUnread).mockResolvedValue([{ issue_id: "late", outcome: "completed", agent_id: null, task_id: null, comment_id: null, created_at: ago(2) }]);
+  vi.mocked(api.markIssueRead).mockResolvedValue(undefined as never);
+  vi.mocked(api.markIssueUnread).mockResolvedValue(undefined as never);
+});
+afterEach(() => {
+  cleanup();
+  client.clear();
+  vi.resetAllMocks();
+});
+
+describe("PdcaPage", () => {
+  it("groups every open issue, with whoever stopped first on top", async () => {
+    open();
+    await waitFor(() => expect(group(/^Sua fila/).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/acme/issues/T-2", "/acme/issues/T-1"]));
+    expect(group(/^Codando/).getByText("Title busy")).toBeInTheDocument();
+    expect(group(/^Backlog/).getByText("Title todo")).toBeInTheDocument();
+    expect(group(/^Sem fase/).getByText("Title odd")).toBeInTheDocument();
+  });
+
+  it("filters by phase and back", async () => {
+    open();
+    await screen.findByText("Title late");
+    const filter = screen.getByTestId("pdca-count-C").closest("button")!;
+    expect(screen.getByTestId("pdca-count-A")).toHaveTextContent("2");
+    fireEvent.click(filter);
+    expect(screen.getAllByRole("link")).toHaveLength(1);
+    fireEvent.click(filter);
+    expect(screen.getAllByRole("link")).toHaveLength(5);
+  });
+
+  it("takes unread and read from the server, and follows its changes", async () => {
+    open();
+    await waitFor(() => expect([pressed("T-1"), pressed("T-2")]).toEqual(["Não lido", "Lido"]));
+    act(() => client.setQueryData(issueUnreadKeys.all("ws"), []));
+    await waitFor(() => expect(pressed("T-1")).toBe("Lido"));
+  });
+
+  it("writes a correction to the server and leaves the queue when answered", async () => {
+    open();
+    await waitFor(() => expect(pressed("T-2")).toBe("Lido"));
+    fireEvent.click(readings("T-2").getByRole("button", { name: "Não lido" }));
+    await waitFor(() => expect(api.markIssueUnread).toHaveBeenCalledWith("early"));
+    fireEvent.click(readings("T-1").getByRole("button", { name: "Respondido" }));
+    await waitFor(() => expect(api.markIssueRead).toHaveBeenCalledWith("late"));
+    await waitFor(() => expect(group(/^Respondidas/).getByText("Title late")).toBeInTheDocument());
+  });
+
+  it("offers to retry when the issues do not load", async () => {
+    vi.mocked(api.listIssues).mockRejectedValueOnce(new Error("offline"));
+    open();
+    const alert = await screen.findByRole("alert");
+    fireEvent.click(within(alert).getByRole("button", { name: "Tentar de novo" }));
+    expect(await screen.findByText("Title early")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps the issues on screen when a history or the subscribers fail", async () => {
+    vi.mocked(api.listTimeline).mockImplementation(async (id) => {
+      if (id === "early") throw new Error("offline");
+      return (TIMELINES[id] ?? []) as never;
+    });
+    vi.mocked(api.listIssueSubscribers).mockRejectedValue(new Error("offline"));
+    vi.mocked(api.listIssueUnread).mockRejectedValue(new Error("offline"));
+    open();
+    expect(await screen.findByText(/Parte do histórico não carregou/)).toBeInTheDocument();
+    expect(screen.getAllByRole("link")).toHaveLength(5);
+    expect([pressed("T-1"), pressed("T-2")]).toEqual(["Não lido", "Não lido"]);
+  });
+
+  it("reads every page of open issues", async () => {
+    vi.mocked(api.listIssues).mockImplementation(async (params) => {
+      const offset = params?.offset ?? 0;
+      return { issues: ISSUES.slice(offset, offset + 2), total: ISSUES.length } as never;
+    });
+    open();
+    expect(await screen.findByText("Title odd")).toBeInTheDocument();
+    expect(api.listIssues).toHaveBeenCalledTimes(3);
+  });
+});

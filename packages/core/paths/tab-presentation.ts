@@ -217,6 +217,8 @@ export function resolveTabPresentation(
         visual: { kind: "icon", icon: "Server" },
         title: textOr(data.runtime?.name, "runtime"),
       };
+    case "pdca":
+      return { visual: { kind: "icon", icon: "BarChart3" }, title: { kind: "text", text: "PDCA" } };
     case "attachment":
       // The preview URL carries the filename (`?name=`), so use it for the
       // title and pick a matching file icon from its extension. Only fall back
