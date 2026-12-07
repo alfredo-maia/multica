@@ -30,13 +30,12 @@ const BADGE: Record<Phase, string> = {
   A: "bg-destructive/15 text-destructive",
   none: "bg-muted text-muted-foreground",
 };
-// Thick bars are work or a block; thin ones are waiting.
 const BAR: Record<Phase, string> = {
-  P: "h-1 bg-muted-foreground/30",
-  D: "h-4 bg-warning/70",
-  C: "h-2 bg-info/60",
-  A: "h-4 bg-destructive/60",
-  none: "h-1 bg-muted-foreground/30",
+  P: "bg-muted-foreground/25",
+  D: "bg-warning/70",
+  C: "bg-info/60",
+  A: "bg-destructive/60",
+  none: "bg-muted-foreground/25",
 };
 
 function useNow(intervalMs: number): number {
@@ -116,7 +115,7 @@ export function PdcaPage() {
       >
         {LEGEND.map((value) => (
           <li key={value} className="flex items-center gap-2">
-            <span aria-hidden className={cn("w-6 shrink-0 rounded-sm", BAR[value])} />
+            <span aria-hidden className={cn("h-3 w-6 shrink-0 rounded-sm", BAR[value])} />
             {copy.legend[value]}
           </li>
         ))}
@@ -244,12 +243,17 @@ function IssueRow({ row, place, from, now }: { row: Row; place: number | null; f
                 <span
                   key={segment.start}
                   title={`${label(segment.status)} · ${time.format(segment.start)} → ${segment.end >= now ? copy.now : time.format(segment.end)} (${formatSpan(segment.end - segment.start)})`}
-                  className={cn("absolute top-1/2 min-w-0.5 -translate-y-1/2 rounded-sm", BAR[segment.phase])}
+                  className={cn("@container absolute inset-y-0.5 flex min-w-0.5 items-center justify-center overflow-hidden rounded-sm border-r border-background", BAR[segment.phase])}
                   style={{
                     left: `${((start - from) / (now - from)) * 100}%`,
                     width: `${((segment.end - start) / (now - from)) * 100}%`,
                   }}
-                />
+                >
+                  {/* Only where the longest label ("23h59") fits. */}
+                  <span className="hidden text-micro font-medium whitespace-nowrap text-foreground tabular-nums @min-[2.25rem]:block">
+                    {formatSpan(segment.end - segment.start)}
+                  </span>
+                </span>
               );
             })}
         </span>
