@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { AgentTask, Issue, IssueSubscriber, TimelineEntry } from "@multica/core/types";
-import { buildRow, formatSpan, groupRows, historyOf, phaseOf, phaseSince, readingOf, runningIssueIds, segmentsOf, statusChanges, totals, trackedSince } from "./model";
+import { buildRow, formatSpan, groupRows, historyOf, phaseOf, phaseSince, readingOf, runSpans, runningIssueIds, segmentsOf, statusChanges, totals, trackedSince } from "./model";
 
 const T0 = Date.parse("2026-01-01T00:00:00Z");
 const H = 3_600_000;
@@ -80,7 +80,7 @@ describe("pdca model", () => {
         entry(4, { type: "comment", actor_type: "agent", comment_type: "comment" }),
         entry(5, { type: "comment", actor_type: "member", comment_type: "system" }),
       ]),
-    ).toEqual({ changes: [], agentStop: T0 + 2 * H, reply: T0 + 3 * H });
+    ).toEqual({ changes: [], agentStop: T0 + 2 * H, reply: T0 + 3 * H, work: [[T0 + 3 * H, T0 + 3 * H]] });
   });
 
   it("keeps a mark until the next stop or a later comment", () => {
@@ -145,6 +145,30 @@ describe("pdca model", () => {
       groupRows([buildRow(issue("a", "blocked"), past(changes, { agentStop }), none, T0 + 9 * H, mark)]);
     expect(group(T0 + 2 * H).answered).toHaveLength(1);
     expect(group(T0 + 4 * H).waiting).toHaveLength(1);
+  });
+
+  it("shows a blocked issue someone is answering as active, not stopped", () => {
+    const run = (from: number, to: number | null) =>
+      ({ status: to === null ? "running" : "completed", started_at: iso(from), completed_at: to === null ? null : iso(to) }) as AgentTask;
+    const runs = [run(1, 1.2), run(1.5, 2), run(15, 15.1)];
+    const at = (now: number, tasks = runs, ids = none) =>
+      buildRow(issue("a", "blocked"), past([change(1, "todo", "blocked")], { agentStop: T0 + 15.1 * H, work: runSpans(tasks) }), ids, T0 + now * H);
+    const shape = (row: ReturnType<typeof at>) => row.pieces.map((p) => [p.status, p.live, Math.round(((p.end - p.start) / H) * 10) / 10]);
+    const warm = at(15.2);
+    expect(shape(warm)).toEqual([["todo", false, 1], ["blocked", true, 1], ["blocked", false, 13], ["blocked", true, 0.2]]);
+    expect(warm.live).toBe(true);
+    expect(totals(warm.pieces, T0, T0 + 15.2 * H).waiting).toBeCloseTo(13 * H);
+    const cold = at(20);
+    expect(cold.live).toBe(false);
+    expect(cold.lastActivity).toBeCloseTo(T0 + 15.1 * H);
+    expect(cold.pieces.at(-1)).toMatchObject({ live: false, end: T0 + 20 * H });
+    expect(at(20, [...runs, run(16, null)], new Set(["a"])).pieces.at(-1)).toMatchObject({ live: true, start: T0 + 16 * H });
+  });
+
+  it("sends an issue to the end of the queue when an agent has just answered", () => {
+    const at = (id: string, entered: number, agentStop: number) =>
+      buildRow(issue(id, "blocked"), past([change(entered, "todo", "blocked")], { agentStop: T0 + agentStop * H }), none, T0 + 9 * H);
+    expect(groupRows([at("old-just-answered", 1, 8), at("newer-idle", 3, 4)]).waiting.map((row) => row.issue.id)).toEqual(["newer-idle", "old-just-answered"]);
   });
 
   it("formats spans", () => {

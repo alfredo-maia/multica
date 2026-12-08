@@ -36,6 +36,10 @@ interface PdcaCopy {
   historyFailed: string;
   retry: string;
   now: string;
+  nowTitle: string;
+  live: string;
+  liveLegend: string;
+  stoppedFor: (span: string) => string;
 }
 
 const pt: PdcaCopy = {
@@ -64,7 +68,7 @@ const pt: PdcaCopy = {
   legendTitle: "Legenda",
   legend: {
     P: "Backlog: ainda não começou",
-    D: "Codando: em execução",
+    D: "Codando: em desenvolvimento",
     C: "QA: pronto, falta alguém testar ou aprovar",
     A: "Esperando: bloqueada, precisa de uma ação",
   },
@@ -89,6 +93,10 @@ const pt: PdcaCopy = {
   historyFailed: "Parte do histórico não carregou; a ordem pode estar incompleta.",
   retry: "Tentar de novo",
   now: "agora",
+  nowTitle: "Agora",
+  live: "Em conversa",
+  liveLegend: "Em atividade: você ou a IA mexendo",
+  stoppedFor: (span) => `Parada ${span}`,
 };
 
 const en: PdcaCopy = {
@@ -117,7 +125,7 @@ const en: PdcaCopy = {
   legendTitle: "Legend",
   legend: {
     P: "Backlog: not started yet",
-    D: "Coding: in progress",
+    D: "Coding: in development",
     C: "QA: ready, waiting for a test or approval",
     A: "Waiting: blocked, needs an action",
   },
@@ -142,6 +150,10 @@ const en: PdcaCopy = {
   historyFailed: "Some history did not load; the order may be incomplete.",
   retry: "Retry",
   now: "now",
+  nowTitle: "Now",
+  live: "In conversation",
+  liveLegend: "Active: you or an agent on it",
+  stoppedFor: (span) => `Stopped ${span}`,
 };
 
 export function pdcaCopy(locale: string): PdcaCopy {

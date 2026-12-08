@@ -50,9 +50,12 @@ const ICON: Record<(typeof LEGEND)[number], { icon: IconComponent; color: string
   A: { icon: Hourglass, color: "text-destructive" },
 };
 const TICKS = 6;
-const COLUMNS = "grid grid-cols-[minmax(0,1fr)_5rem] items-center gap-3 lg:grid-cols-[20rem_13.5rem_minmax(0,1fr)_4rem_4rem]";
+const COLUMNS = "grid grid-cols-[minmax(0,1fr)_5rem] items-center gap-3 lg:grid-cols-[20rem_13.5rem_6.5rem_minmax(0,1fr)_4rem_4rem]";
 // Over the empty second column: buttons cannot sit inside the row's link.
 const READING = "flex gap-0.5 pl-3 lg:absolute lg:top-1/2 lg:left-[21.25rem] lg:w-[13.5rem] lg:-translate-y-1/2 lg:pl-0";
+
+/** No status has this colour. */
+const LIVE = "bg-foreground/85";
 
 const BADGE: Record<Phase, string> = {
   P: "bg-muted text-muted-foreground",
@@ -267,19 +270,19 @@ export function PdcaPage() {
             })}
           </div>
 
-          <ul
-            aria-label={copy.legendTitle}
-            className={cn("flex shrink-0 flex-wrap gap-x-5 gap-y-1 pb-3 text-caption text-muted-foreground", PAGE_GUTTER)}
-          >
-            {LEGEND.map((value) => (
-              <li key={value} className="flex items-center gap-2">
-                <span aria-hidden className={cn("h-3 w-6 shrink-0 rounded-sm", BAR[value])} />
-                {copy.legend[value]}
-              </li>
-            ))}
-          </ul>
         </>
       )}
+      <ul
+        aria-label={copy.legendTitle}
+        className={cn("flex shrink-0 flex-wrap gap-x-5 gap-y-1 pb-3 text-caption text-muted-foreground", PAGE_GUTTER)}
+      >
+        {[[LIVE, copy.liveLegend], ...(byStage ? [] : LEGEND.map((value) => [BAR[value], copy.legend[value]]))].map(([color, text]) => (
+          <li key={text} className="flex items-center gap-2">
+            <span aria-hidden className={cn("h-3 w-6 shrink-0 rounded-sm", color)} />
+            {text}
+          </li>
+        ))}
+      </ul>
 
       {issues.isError && (
         <div role="alert" className={cn("flex items-center gap-3 pb-3 text-body text-destructive", PAGE_GUTTER)}>
@@ -312,6 +315,7 @@ export function PdcaPage() {
           <div className={cn(COLUMNS, "sticky top-0 z-10 h-8 border-b bg-background px-2 text-caption text-muted-foreground")}>
             <span>{copy.issue}</span>
             <span className="hidden lg:block">{copy.readingTitle}</span>
+            <span className="hidden lg:block">{copy.nowTitle}</span>
             <Axis from={from} now={now} days={days} locale={locale} label={copy.history} nowLabel={copy.now} />
             <span className="hidden text-right lg:block">{byStage ? copy.inStage : copy.doing}</span>
             <span className="text-right">{byStage ? copy.total : copy.waiting}</span>
@@ -325,7 +329,7 @@ export function PdcaPage() {
               </h2>
               <ol>
                 {groups[group].map((row, i) => (
-                  <IssueRow key={row.issue.id} row={row} place={group === "waiting" ? i + 1 : null} from={from} now={now} byStage={byStage} active={active.has(row.issue.id)}
+                  <IssueRow key={row.issue.id} row={row} place={group === "waiting" ? i + 1 : null} from={from} now={now} byStage={byStage} active={active.has(row.issue.id)} started={group !== "plan"}
                     onMark={group === "waiting" || group === "answered" ? (reading) => setReading(row, reading) : undefined} />
                 ))}
               </ol>
@@ -362,13 +366,13 @@ function Axis({ from, now, days, locale, label, nowLabel }: {
     <span role="img" aria-label={label} className="hidden justify-between tabular-nums lg:flex">
       <span>{nowLabel}</span>
       {Array.from({ length: TICKS }, (_, i) => (
-        <span key={i} className={cn(i % 2 === 0 && "max-xl:hidden")}>{format.format(now - ((now - from) * (i + 1)) / TICKS)}</span>
+        <span key={i} className={cn(i < TICKS - 1 && "max-xl:hidden")}>{format.format(now - ((now - from) * (i + 1)) / TICKS)}</span>
       ))}
     </span>
   );
 }
 
-function IssueRow({ row, place, from, now, byStage, active, onMark }: {
+function IssueRow({ row, place, from, now, byStage, active, started, onMark }: {
   row: Row;
   place: number | null;
   from: number;
@@ -376,6 +380,7 @@ function IssueRow({ row, place, from, now, byStage, active, onMark }: {
   /** Seen through the workflow's columns instead of the PDCA phases. */
   byStage: boolean;
   active: boolean;
+  started: boolean;
   /** Only for stopped issues: the others have nothing to answer. */
   onMark?: (reading: Reading) => void;
 }) {
@@ -387,13 +392,15 @@ function IssueRow({ row, place, from, now, byStage, active, onMark }: {
   const label = useStatusLabel(wsId);
   const stageBar = useStageBar(wsId);
   const { issue, phase } = row;
-  const sum = totals(row.segments, from, now);
+  const sum = totals(row.pieces, from, now);
   const [first, second] = byStage
     ? [row.exact ? now - stageSince(row) : 0, now - Date.parse(issue.created_at)]
     : [sum.doing, sum.waiting];
-  const since = !byStage ? row.since : onMark ? row.stoppedAt : stageSince(row);
+  const since = onMark ? row.stoppedAt : byStage ? stageSince(row) : row.since;
   const time = new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short" });
   const activity = row.running ? copy.running : byStage && active ? copy.queuedRun : phase === "D" ? copy.idle : null;
+  const busy = row.running || active;
+  const state = row.running ? copy.running : active ? copy.queuedRun : !started || !row.exact ? null : row.live ? copy.live : copy.stoppedFor(formatSpan(now - row.lastActivity));
   return (
     <li className="relative flex flex-col">
       <AppLink
@@ -421,16 +428,17 @@ function IssueRow({ row, place, from, now, byStage, active, onMark }: {
           </span>
         </span>
         <span className="hidden lg:block" />
+        <span className={cn("hidden truncate text-caption lg:block", busy || row.live ? "font-medium text-foreground" : "text-muted-foreground")}>{state}</span>
         <span className="relative hidden h-6 overflow-hidden lg:block">
-          {row.segments
+          {row.pieces
             .filter((segment) => segment.end > from)
             .map((segment) => {
               const start = Math.max(segment.start, from);
-              const bar = byStage ? stageBar(segment.status) : { className: BAR[segment.phase] };
+              const bar = segment.live ? { className: cn(LIVE, "min-w-1.5") } : byStage ? stageBar(segment.status) : { className: BAR[segment.phase] };
               return (
                 <span
                   key={segment.start}
-                  title={`${label(segment.status)} · ${time.format(segment.start)} → ${segment.end >= now ? copy.now : time.format(segment.end)} (${formatSpan(segment.end - segment.start)})`}
+                  title={`${segment.live ? `${copy.liveLegend} · ` : ""}${label(segment.status)} · ${time.format(segment.start)} → ${segment.end >= now ? copy.now : time.format(segment.end)} (${formatSpan(segment.end - segment.start)})`}
                   className={cn("@container absolute inset-y-0.5 flex min-w-0.5 items-center justify-center overflow-hidden rounded-sm border-r border-background", bar.className)}
                   style={{
                     color: bar.color,
@@ -439,7 +447,7 @@ function IssueRow({ row, place, from, now, byStage, active, onMark }: {
                   }}
                 >
                   {/* Only where the longest label ("23h59") fits. */}
-                  <span className="hidden text-micro font-medium whitespace-nowrap text-foreground tabular-nums @min-[2.25rem]:block">
+                  <span className={cn("hidden text-micro font-medium whitespace-nowrap tabular-nums @min-[2.25rem]:block", segment.live ? "text-background" : "text-foreground")}>
                     {formatSpan(segment.end - segment.start)}
                   </span>
                 </span>

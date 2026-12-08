@@ -1,7 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
 import type { Issue } from "@multica/core/types";
-import { historyOf, trackedSince, type History } from "./model";
+import { historyOf, runSpans, trackedSince, type History } from "./model";
 
 const PAGE = 100;
 const PARALLEL = 4;
@@ -57,7 +57,9 @@ export function historyOptions(wsId: string, issue: Issue, running: boolean, use
         const history = historyOf(await api.listTimeline(issue.id));
         // Optional: without it only this browser knows what was read.
         const subscribers = history.agentStop ? await api.listIssueSubscribers(issue.id).catch(() => []) : [];
-        return { ...history, tracked: trackedSince(subscribers, userId) };
+        // Optional too: without the runs only the comments count as activity.
+        const runs = history.agentStop || running ? await api.listTasksByIssue(issue.id, false, { view: "timeline" }).catch(() => []) : [];
+        return { ...history, work: [...(history.work ?? []), ...runSpans(runs)], tracked: trackedSince(subscribers, userId) };
       }),
     staleTime: Infinity,
     // Keep this issue's old history on screen while the new one loads.

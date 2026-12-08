@@ -12,6 +12,7 @@ vi.mock("@multica/core/api", () => ({
     listIssues: vi.fn(),
     listTimeline: vi.fn(),
     listIssueSubscribers: vi.fn(),
+    listTasksByIssue: vi.fn(),
     listIssueUnread: vi.fn(),
     listIssueWorkflows: vi.fn(),
     markIssueRead: vi.fn(),
@@ -82,6 +83,7 @@ beforeEach(() => {
   vi.mocked(api.listIssues).mockResolvedValue({ issues: ISSUES, total: ISSUES.length } as never);
   vi.mocked(api.listTimeline).mockImplementation(async (id) => (TIMELINES[id] ?? []) as never);
   vi.mocked(api.listIssueSubscribers).mockResolvedValue([{ user_type: "member", user_id: "me", reason: "creator", created_at: ago(50) }] as never);
+  vi.mocked(api.listTasksByIssue).mockResolvedValue([]);
   vi.mocked(api.listIssueUnread).mockResolvedValue([{ issue_id: "late", outcome: "completed", agent_id: null, task_id: null, comment_id: null, created_at: ago(2) }]);
   vi.mocked(api.markIssueRead).mockResolvedValue(undefined as never);
   const step = (status_key: string, id?: string) => ({ status_key, instructions: "", handler: id ? { type: "agent", id } : { type: "none" } });
@@ -112,6 +114,15 @@ describe("PdcaPage", () => {
     expect(await bar("blocked")).toBeCloseTo(0);
     const before = screen.getAllByTitle(/^in_progress /).map((el) => parseFloat(el.style.left));
     expect(Math.min(...before)).toBeGreaterThan(0);
+  });
+
+  it("says who is being answered now, and draws it next to the present", async () => {
+    vi.mocked(api.listTasksByIssue).mockImplementation(async (id) => (id === "early" ? [{ status: "completed", started_at: ago(0.1), completed_at: ago(0.05) }] : []) as never);
+    open();
+    const row = within((await screen.findByText("Title early")).closest("li")!);
+    expect(await row.findByText("Em conversa")).toBeInTheDocument();
+    expect(parseFloat(row.getAllByTitle(/^Em atividade/).at(-1)!.style.left)).toBeCloseTo(0);
+    expect(within(screen.getByText("Title late").closest("li")!).getByText("Parada 2h")).toBeInTheDocument();
   });
 
   it("filters by phase and back", async () => {

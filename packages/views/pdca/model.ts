@@ -43,6 +43,11 @@ export interface Segment {
   phase: Phase;
 }
 
+export interface Piece extends Segment {
+  /** An agent or a person was on the issue. */
+  live: boolean;
+}
+
 export function statusChanges(timeline: readonly TimelineEntry[]): StatusChange[] {
   const out: StatusChange[] = [];
   for (const entry of timeline) {
@@ -54,12 +59,16 @@ export function statusChanges(timeline: readonly TimelineEntry[]): StatusChange[
   return out.sort((a, b) => a.at - b.at);
 }
 
+export type Span = readonly [start: number, end: number];
+
 export interface History {
   changes: StatusChange[];
   /** When an agent last finished here, 0 for never. */
   agentStop: number;
   /** When a person last commented, 0 for never. */
   reply: number;
+  /** When an agent ran or a person commented, as [start, end]; a run still going ends at Infinity. */
+  work?: readonly Span[];
   /** See `trackedSince`. */
   tracked?: number | null;
 }
@@ -67,11 +76,59 @@ export interface History {
 export function historyOf(timeline: readonly TimelineEntry[]): History {
   const last = (match: (entry: TimelineEntry) => boolean) =>
     timeline.reduce((at, entry) => (match(entry) ? Math.max(at, Date.parse(entry.created_at) || 0) : at), 0);
+  const byPerson = (e: TimelineEntry) => e.type === "comment" && e.actor_type === "member" && (e.comment_type ?? "comment") === "comment";
   return {
     changes: statusChanges(timeline),
     agentStop: last((e) => e.type === "activity" && (e.action === "task_completed" || e.action === "task_failed")),
-    reply: last((e) => e.type === "comment" && e.actor_type === "member" && (e.comment_type ?? "comment") === "comment"),
+    reply: last(byPerson),
+    work: timeline.filter(byPerson).map((e) => Date.parse(e.created_at)).filter((at) => at > 0).map((at) => [at, at] as const),
   };
+}
+
+export function runSpans(tasks: readonly AgentTask[]): Span[] {
+  return tasks.flatMap((task) => {
+    const start = Date.parse(task.started_at ?? "");
+    if (Number.isNaN(start)) return [];
+    const end = Date.parse(task.completed_at ?? "");
+    return [[start, Number.isNaN(end) ? (task.status === "running" ? Infinity : start) : Math.max(start, end)] as const];
+  });
+}
+
+/** Runs and answers closer than this are one conversation; so is the time right after the last one. */
+const PAUSE = 30 * 60_000;
+
+/** Conversations, oldest first. The last one reaches `now` while it is still warm. */
+export function sessionsOf(work: readonly Span[], now: number): { sessions: Span[]; lastActivity: number } {
+  const sessions: [number, number][] = [];
+  for (const [start, end] of [...work].sort((a, b) => a[0] - b[0])) {
+    if (start > now) continue;
+    const last = sessions[sessions.length - 1];
+    if (last && start - last[1] <= PAUSE) last[1] = Math.max(last[1], Math.min(end, now));
+    else sessions.push([start, Math.min(end, now)]);
+  }
+  const last = sessions[sessions.length - 1];
+  const lastActivity = last?.[1] ?? 0;
+  if (last && now - lastActivity <= PAUSE) last[1] = now;
+  return { sessions, lastActivity };
+}
+
+/** The segments cut where a conversation starts and ends. */
+export function piecesOf(segments: readonly Segment[], sessions: readonly Span[]): Piece[] {
+  const out: Piece[] = [];
+  for (const segment of segments) {
+    let at = segment.start;
+    const push = (end: number, live: boolean) => {
+      if (end > at) out.push({ ...segment, start: at, end, live });
+      at = Math.max(at, end);
+    };
+    for (const [start, end] of sessions) {
+      if (end <= at || start >= segment.end) continue;
+      push(start, false);
+      push(Math.min(end, segment.end), true);
+    }
+    push(segment.end, false);
+  }
+  return out;
 }
 
 export type Reading = "unread" | "read" | "answered";
@@ -158,12 +215,13 @@ export function phaseSince(segments: readonly Segment[]): number {
   return since;
 }
 
-export function totals(segments: readonly Segment[], from: number, now: number): { doing: number; waiting: number } {
+/** Time in conversation is not waiting. */
+export function totals(segments: readonly (Segment & { live?: boolean })[], from: number, now: number): { doing: number; waiting: number } {
   const sum = { doing: 0, waiting: 0 };
   for (const segment of segments) {
     const ms = Math.max(0, Math.min(segment.end, now) - Math.max(segment.start, from));
     if (segment.phase === "D") sum.doing += ms;
-    else if (stopped(segment.phase)) sum.waiting += ms;
+    else if (stopped(segment.phase) && !segment.live) sum.waiting += ms;
   }
   return sum;
 }
@@ -177,6 +235,11 @@ export interface Row {
   issue: Issue;
   phase: Phase;
   segments: Segment[];
+  pieces: Piece[];
+  /** The last run, comment or status change. */
+  lastActivity: number;
+  /** In conversation right now, or a moment ago. */
+  live: boolean;
   since: number;
   running: boolean;
   /** The last stop: entering Conferir/Agir, or an agent finishing there. */
@@ -212,6 +275,11 @@ export function buildRow(
   const since = history ? phaseSince(segments) : Date.parse(issue.updated_at);
   const agentStop = history?.agentStop ?? 0;
   const stoppedAt = Math.max(since, agentStop);
+  const entered = segments[segments.length - 1]?.start;
+  const { sessions, lastActivity } = sessionsOf(
+    [...(history?.work ?? []), ...[agentStop, entered ?? 0].filter((at) => at > 0).map((at) => [at, at] as const)],
+    now,
+  );
   // Only an agent's stop sets the mark, and only for whoever was subscribed by then.
   const tracked = agentStop >= since && history?.tracked != null && history.tracked <= agentStop;
   const server = unreadAt === undefined ? undefined : { unreadAt, tracked };
@@ -219,6 +287,9 @@ export function buildRow(
     issue,
     phase: phaseOf(issue.status),
     segments,
+    pieces: piecesOf(segments, sessions),
+    lastActivity,
+    live: lastActivity > 0 && now - lastActivity <= PAUSE,
     since,
     stoppedAt,
     agentStop,
@@ -233,7 +304,11 @@ export function buildRow(
 export function groupRows(rows: readonly Row[]): Record<Group, Row[]> {
   const out: Record<Group, Row[]> = { waiting: [], answered: [], doing: [], plan: [], none: [] };
   for (const row of rows) out[groupOf(row)].push(row);
-  for (const group of GROUPS) out[group].sort((a, b) => a.since - b.since || a.issue.number - b.issue.number);
+  for (const group of GROUPS) {
+    // An agent that has just answered sends the issue to the end of the queue.
+    const at = (row: Row) => (group === "waiting" || group === "answered" ? row.stoppedAt : row.since);
+    out[group].sort((a, b) => at(a) - at(b) || a.issue.number - b.issue.number);
+  }
   return out;
 }
 
