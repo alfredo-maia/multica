@@ -125,6 +125,31 @@ Se o GitHub recusar com `without workflow scope`, rode `gh auth refresh -h githu
 - Não se atualiza sozinho e não abre links `multica://`, por isso o login é por e-mail e código.
 - Usa o servidor de `~/.multica/desktop.json`.
 
+## Ligar os agentes junto com o PC (Linux)
+
+Quem liga os agentes (o daemon) é o app **oficial**. O Multica PDCA só mostra o estado deles, para os dois apps não disputarem o mesmo daemon e derrubarem um agente no meio da tarefa. Por isso as chaves do daemon aparecem travadas no PDCA.
+
+Sem esta configuração, depois de reiniciar o PC os agentes ficam offline até alguém abrir o app oficial. Para ele abrir sozinho ao entrar no Linux:
+
+```sh
+mkdir -p ~/.config/autostart
+cat > ~/.config/autostart/multica-oficial.desktop <<'FIM'
+[Desktop Entry]
+Type=Application
+Name=Multica (liga os agentes)
+Comment=Abre o Multica oficial ao entrar, para ligar o daemon
+Exec=/opt/Multica/multica-desktop
+Icon=multica
+Terminal=false
+X-GNOME-Autostart-enabled=true
+FIM
+```
+
+- No app oficial, deixe **Iniciar automaticamente ao abrir** ligado e **Parar automaticamente ao sair** desligado.
+- Os agentes sobem só depois do login. Com eles no ar, a janela do oficial pode ser fechada.
+- Agentes offline depois de reiniciar: abra o Multica oficial. Não use `multica daemon start` sem o perfil do app, porque ele liga outra conta.
+- Para desfazer, apague `~/.config/autostart/multica-oficial.desktop`.
+
 ## Voltar atrás
 
 Instale o `.deb` da versão anterior com `sudo apt install --allow-downgrades ./ARQUIVO.deb`; guarde sempre o último que funcionou. Isso volta só o app. Voltar o servidor de produção exige o backup do banco feito antes de atualizar.
