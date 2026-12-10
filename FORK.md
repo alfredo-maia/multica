@@ -19,6 +19,7 @@ São poucas linhas em cada arquivo oficial. O resto é só nosso e não dá conf
 - `apps/web/app/[workspaceSlug]/(dashboard)/pdca/`: endereço da página na web
 - `apps/desktop/src/main/fork/`, `apps/desktop/electron.vite.fork.config.ts`, `apps/desktop/scripts/electron-builder.fork.mjs`: app Multica PDCA
 - `fork/`: gerador do app e servidor de teste
+- `fork/gemeos/`: o mesmo agente em várias máquinas (gêmeos, sincronia e roteador). Não toca em código oficial e só usa a CLI `multica`. Ver o [README](fork/gemeos/README.md).
 
 ## Preparar um computador novo
 
